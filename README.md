@@ -6,8 +6,7 @@ iOS 26-style Liquid Glass Morphe patches for **Instagram**, designed to be **100
 
 - **Real-time AGSL Liquid Glass (Android 13+)** with safe fallbacks for Android 9–12: real-time backdrop blur, liquid refraction, 3D specular rim, Fresnel edge glow, and 7-color full-spectrum chromatic aberration.
 - **8 Independently Configurable Surfaces**: Bottom Navigation Bar (with native Floating Tab Bar capsule support), Top Header / Action Bar, DM Header, DM Message Composer, Comment & Story Reply Bar, Search Bar, Bottom Sheets, and Tab Bars / Floating Pills.
-- **iOS 26-style Magnifier Lens**: Smooth touch & slide magnifying glass lens over the bottom navigation bar.
-- **Live In-App Settings Panel**: Open anytime with a **3-finger tap anywhere** or **long-pressing the bottom navigation bar** — adjust all 8 optical parameters per surface in real time without repatching.
+- **Live In-App Settings Panel**: Open anytime from the dedicated **Liquid Glass icon button in the Profile screen's top-right action bar** — adjust all 8 optical parameters per surface in real time without repatching.
 - **Zero Piko Conflicts**: Isolated extension namespace (`app.igliquidglass.extension`), isolated preferences (`ig_liquid_glass_prefs`), zero resource (`resources.arsc`) mutations, and untouched `ModalActivity` / `InstagramMainActivity` / `BasePrismColors` / MobileConfig reader hooks.
 
 ## 📲 How to use

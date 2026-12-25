@@ -1,7 +1,13 @@
 package app.igliquidglass.extension;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
@@ -9,30 +15,32 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.SparseArray;
-import android.view.MotionEvent;
+import android.view.Gravity;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.widget.LinearLayout;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
  * Binds independent LiquidGlassBackdropDrawables to every eligible Instagram UI surface in an Activity,
  * manages live PreDraw invalidation, restores original backgrounds cleanly when toggled off,
- * attaches the iOS 26 Magnifier Lens to the tab bar, and listens for non-conflicting Settings triggers
- * (3-finger tap anywhere or long-press on non-profile tab bar area).
+ * and injects a dedicated Liquid Glass settings icon button into the Profile screen's top-right action bar
+ * without touching any Piko bytecode hooks.
  */
 public final class LiquidGlassSurfaceBinder {
 
     private static final int TAG_ORIGINAL_BG = 0x534C4701;
     private static final int TAG_GLASS_DRAWABLE = 0x534C4702;
     private static final int TAG_CHILD_ORIG_BG = 0x534C4703;
-    private static final int TAG_TAB_TOUCH_HOOKED = 0x534C4704;
+    private static final int TAG_SETTINGS_BUTTON = 0x534C4705;
 
     private final WeakReference<Activity> activityRef;
     private final WeakHashMap<View, GlassSurface> boundViews = new WeakHashMap<>();
@@ -42,7 +50,6 @@ public final class LiquidGlassSurfaceBinder {
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
     private ViewTreeObserver.OnPreDrawListener preDrawListener;
     private WeakReference<ViewGroup> currentTabBarRef = new WeakReference<>(null);
-    private WeakReference<LiquidGlassMagnifierOverlay> magnifierRef = new WeakReference<>(null);
 
     private long lastScanMs = 0L;
     private long lastInvalidateMs = 0L;
@@ -73,8 +80,6 @@ public final class LiquidGlassSurfaceBinder {
 
         attached = true;
         LiquidGlassConfig.addListener(configListener);
-
-        installThreeFingerSettingsDetector(act, window);
 
         ViewTreeObserver vto = decor.getViewTreeObserver();
         layoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -146,7 +151,7 @@ public final class LiquidGlassSurfaceBinder {
         SparseArray<GlassSurface> idMap = GlassSurface.getIdToSurfaceMap(root.getContext());
         if (idMap.size() == 0) return;
 
-        // Direct findViewById lookup for every known resource ID (fast O(N_ids) instead of full tree traversal)
+        // Direct findViewById lookup for every known resource ID (fast O(N_ids))
         int n = idMap.size();
         for (int i = 0; i < n; i++) {
             int id = idMap.keyAt(i);
@@ -159,19 +164,17 @@ public final class LiquidGlassSurfaceBinder {
 
         // Soften opaque scrims / shadows that block Liquid Glass transparency around the tab bar
         adjustTabBarAuxiliaryViews(root);
+
+        // Place dedicated Liquid Glass Settings icon button in Profile top-right action bar
+        if (LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) {
+            ensureProfileSettingsButton(root);
+        }
     }
 
     private void bindView(View target, GlassSurface surface) {
         if (surface == GlassSurface.NAV_BAR && target instanceof ViewGroup) {
             ViewGroup tabBar = (ViewGroup) target;
             currentTabBarRef = new WeakReference<>(tabBar);
-            hookTabBarTouch(tabBar);
-            if (LiquidGlassConfig.PATCH_MAGNIFIER_LENS_INSTALLED) {
-                LiquidGlassMagnifierOverlay overlay = LiquidGlassMagnifierOverlay.attachToTabBar(tabBar);
-                if (overlay != null) {
-                    magnifierRef = new WeakReference<>(overlay);
-                }
-            }
         }
 
         boolean shouldGlass = LiquidGlassConfig.isMasterEnabled()
@@ -204,6 +207,89 @@ public final class LiquidGlassSurfaceBinder {
         } else {
             restoreOriginalBackground(target);
             makeOpaqueDirectChildrenTransparent(target, surface, false);
+        }
+    }
+
+    /**
+     * Injects a clean Liquid Glass icon button into Instagram's ProfileActionBar right button container
+     * (id/right_action_bar_buttons). Safe against removeAllViews() rebuilds and 100% compatible with Piko.
+     */
+    private void ensureProfileSettingsButton(View root) {
+        Context ctx = root.getContext();
+        int rightButtonsId = GlassSurface.resolveId(ctx, "right_action_bar_buttons");
+        if (rightButtonsId == 0) {
+            return;
+        }
+
+        List<ViewGroup> containers = new ArrayList<>(2);
+        collectViewGroupsById(root, rightButtonsId, containers, 0);
+
+        // Fallback if a future build nests action_bar_right_side_buttons inside profile_action_bar
+        if (containers.isEmpty()) {
+            int profileBarId = GlassSurface.resolveId(ctx, "profile_action_bar");
+            int fallbackRightId = GlassSurface.resolveId(ctx, "action_bar_right_side_buttons");
+            if (profileBarId != 0 && fallbackRightId != 0) {
+                View profileBar = root.findViewById(profileBarId);
+                if (profileBar != null) {
+                    collectViewGroupsById(profileBar, fallbackRightId, containers, 0);
+                }
+            }
+        }
+
+        for (ViewGroup container : containers) {
+            if (container == null || container.getVisibility() != View.VISIBLE || container.getChildCount() == 0) {
+                continue;
+            }
+            boolean alreadyPresent = false;
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                if (child != null && Boolean.TRUE.equals(child.getTag(TAG_SETTINGS_BUTTON))) {
+                    alreadyPresent = true;
+                    break;
+                }
+            }
+            if (alreadyPresent) {
+                continue;
+            }
+
+            float density = ctx.getResources().getDisplayMetrics().density;
+            int sizePx = Math.round(44f * density);
+            LiquidGlassIconButton btn = new LiquidGlassIconButton(ctx);
+            btn.setTag(TAG_SETTINGS_BUTTON, Boolean.TRUE);
+            btn.setContentDescription("Liquid Glass Settings");
+            btn.setClickable(true);
+            btn.setFocusable(true);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Activity act = activityRef.get();
+                    if (act != null && !act.isFinishing()) {
+                        LiquidGlassSettingsDialog.show(act);
+                    }
+                }
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sizePx, sizePx);
+            lp.gravity = Gravity.CENTER_VERTICAL;
+            try {
+                container.addView(btn, 0, lp);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void collectViewGroupsById(View node, int targetId, List<ViewGroup> out, int depth) {
+        if (node == null || depth > 28) return;
+        if (node.getId() == targetId && node instanceof ViewGroup) {
+            out.add((ViewGroup) node);
+            return;
+        }
+        if (node instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) node;
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                collectViewGroupsById(vg.getChildAt(i), targetId, out, depth + 1);
+            }
         }
     }
 
@@ -278,80 +364,6 @@ public final class LiquidGlassSurfaceBinder {
         }
     }
 
-    private void hookTabBarTouch(final ViewGroup tabBar) {
-        if (Boolean.TRUE.equals(tabBar.getTag(TAG_TAB_TOUCH_HOOKED))) {
-            return;
-        }
-        tabBar.setTag(TAG_TAB_TOUCH_HOOKED, Boolean.TRUE);
-
-        final int touchSlop = ViewConfiguration.get(tabBar.getContext()).getScaledTouchSlop();
-        final Runnable longPressTrigger = new Runnable() {
-            @Override
-            public void run() {
-                if (!LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) return;
-                Activity act = activityRef.get();
-                if (act != null && !act.isFinishing()) {
-                    LiquidGlassSettingsDialog.show(act);
-                }
-            }
-        };
-
-        final float[] downXY = new float[2];
-        final View.OnTouchListener glassTouchListener = new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                LiquidGlassMagnifierOverlay overlay = magnifierRef.get();
-                if (overlay != null) {
-                    overlay.onTabBarTouchEvent(event);
-                }
-
-                // Long-press on non-profile (left 80%) area of tab bar opens Liquid Glass settings
-                if (LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) {
-                    int action = event.getActionMasked();
-                    if (action == MotionEvent.ACTION_DOWN) {
-                        downXY[0] = event.getRawX();
-                        downXY[1] = event.getRawY();
-                        int[] loc = new int[2];
-                        tabBar.getLocationOnScreen(loc);
-                        float relX = (event.getRawX() - loc[0]) / Math.max(1f, (float) tabBar.getWidth());
-                        // Avoid right-most profile tab (which has Instagram's native account switcher long-press)
-                        if (relX < 0.78f) {
-                            mainHandler.removeCallbacks(longPressTrigger);
-                            mainHandler.postDelayed(longPressTrigger, 850L);
-                        }
-                    } else if (action == MotionEvent.ACTION_MOVE) {
-                        float dx = Math.abs(event.getRawX() - downXY[0]);
-                        float dy = Math.abs(event.getRawY() - downXY[1]);
-                        if (dx > touchSlop * 2 || dy > touchSlop * 2) {
-                            mainHandler.removeCallbacks(longPressTrigger);
-                        }
-                    } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        mainHandler.removeCallbacks(longPressTrigger);
-                    }
-                }
-                // Always return false so Instagram's native tab click & Piko NavigationBarPatch work untouched!
-                return false;
-            }
-        };
-
-        tabBar.setOnTouchListener(glassTouchListener);
-    }
-
-    /**
-     * Non-conflicting Window.Callback wrapper: a 3-finger tap anywhere opens Liquid Glass Settings.
-     * Never consumes normal 1-finger or 2-finger gestures, and never touches ModalActivity or Piko settings.
-     */
-    private void installThreeFingerSettingsDetector(final Activity activity, Window window) {
-        if (!LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) {
-            return;
-        }
-        final Window.Callback orig = window.getCallback();
-        if (orig == null || orig instanceof SettingsGestureWindowCallback) {
-            return;
-        }
-        window.setCallback(new SettingsGestureWindowCallback(activity, orig));
-    }
-
     public void refreshAllBoundViews() {
         Activity act = activityRef.get();
         if (act == null || act.isFinishing()) return;
@@ -376,54 +388,83 @@ public final class LiquidGlassSurfaceBinder {
         }
     }
 
-    private static final class SettingsGestureWindowCallback implements Window.Callback {
-        private final WeakReference<Activity> activityRef;
-        private final Window.Callback delegate;
-        private long lastTriggerMs = 0L;
+    /**
+     * Clean, native-matching vector-drawn Liquid Glass droplet icon button for the Profile top-right action bar.
+     * Adapts automatically to Light / Dark mode and requires zero XML drawable resources.
+     */
+    private static final class LiquidGlassIconButton extends View {
+        private final float density;
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sparklePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path dropPath = new Path();
+        private final RectF highlightArc = new RectF();
 
-        SettingsGestureWindowCallback(Activity activity, Window.Callback delegate) {
-            this.activityRef = new WeakReference<>(activity);
-            this.delegate = delegate;
+        LiquidGlassIconButton(Context context) {
+            super(context);
+            this.density = context.getResources().getDisplayMetrics().density;
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(1.9f * density);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+            strokePaint.setStrokeJoin(Paint.Join.ROUND);
+
+            sparklePaint.setStyle(Paint.Style.FILL);
         }
 
         @Override
-        public boolean dispatchTouchEvent(MotionEvent event) {
-            if (LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED
-                    && event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
-                    && event.getPointerCount() == 3) {
-                long now = SystemClock.uptimeMillis();
-                if (now - lastTriggerMs > 800L) {
-                    lastTriggerMs = now;
-                    Activity act = activityRef.get();
-                    if (act != null && !act.isFinishing()) {
-                        LiquidGlassSettingsDialog.show(act);
-                    }
-                }
-            }
-            return delegate.dispatchTouchEvent(event);
+        protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            setAlpha(isPressed() ? 0.55f : 1.0f);
+            invalidate();
         }
 
-        @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) { return delegate.dispatchKeyEvent(event); }
-        @Override public boolean dispatchKeyShortcutEvent(android.view.KeyEvent event) { return delegate.dispatchKeyShortcutEvent(event); }
-        @Override public boolean dispatchTrackballEvent(MotionEvent event) { return delegate.dispatchTrackballEvent(event); }
-        @Override public boolean dispatchGenericMotionEvent(MotionEvent event) { return delegate.dispatchGenericMotionEvent(event); }
-        @Override public boolean dispatchPopulateAccessibilityEvent(android.view.accessibility.AccessibilityEvent event) { return delegate.dispatchPopulateAccessibilityEvent(event); }
-        @Override public View onCreatePanelView(int featureId) { return delegate.onCreatePanelView(featureId); }
-        @Override public boolean onCreatePanelMenu(int featureId, android.view.Menu menu) { return delegate.onCreatePanelMenu(featureId, menu); }
-        @Override public boolean onPreparePanel(int featureId, View view, android.view.Menu menu) { return delegate.onPreparePanel(featureId, view, menu); }
-        @Override public boolean onMenuOpened(int featureId, android.view.Menu menu) { return delegate.onMenuOpened(featureId, menu); }
-        @Override public boolean onMenuItemSelected(int featureId, android.view.MenuItem item) { return delegate.onMenuItemSelected(featureId, item); }
-        @Override public void onWindowAttributesChanged(android.view.WindowManager.LayoutParams attrs) { delegate.onWindowAttributesChanged(attrs); }
-        @Override public void onContentChanged() { delegate.onContentChanged(); }
-        @Override public void onWindowFocusChanged(boolean hasFocus) { delegate.onWindowFocusChanged(hasFocus); }
-        @Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); }
-        @Override public void onDetachedFromWindow() { delegate.onDetachedFromWindow(); }
-        @Override public void onPanelClosed(int featureId, android.view.Menu menu) { delegate.onPanelClosed(featureId, menu); }
-        @Override public boolean onSearchRequested() { return delegate.onSearchRequested(); }
-        @Override public boolean onSearchRequested(android.view.SearchEvent searchEvent) { return delegate.onSearchRequested(searchEvent); }
-        @Override public android.view.ActionMode onWindowStartingActionMode(android.view.ActionMode.Callback callback) { return delegate.onWindowStartingActionMode(callback); }
-        @Override public android.view.ActionMode onWindowStartingActionMode(android.view.ActionMode.Callback callback, int type) { return delegate.onWindowStartingActionMode(callback, type); }
-        @Override public void onActionModeStarted(android.view.ActionMode mode) { delegate.onActionModeStarted(mode); }
-        @Override public void onActionModeFinished(android.view.ActionMode mode) { delegate.onActionModeFinished(mode); }
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            boolean isDark = (getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            int iconColor = isDark ? 0xFFF5F5F5 : 0xFF121212;
+            strokePaint.setColor(iconColor);
+            sparklePaint.setColor(iconColor);
+
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = 7.4f * density; // Matches Instagram's ~22dp action bar icon visual weight
+            float tipY = cy - 10.6f * density;
+            float baseCy = cy + 2.4f * density;
+
+            // Teardrop / Liquid Glass droplet silhouette
+            dropPath.reset();
+            dropPath.moveTo(cx, tipY);
+            dropPath.cubicTo(
+                    cx + r * 0.62f, tipY + r * 0.78f,
+                    cx + r, baseCy - r * 0.45f,
+                    cx + r, baseCy
+            );
+            dropPath.arcTo(
+                    cx - r, baseCy - r,
+                    cx + r, baseCy + r,
+                    0f, 180f, false
+            );
+            dropPath.cubicTo(
+                    cx - r, baseCy - r * 0.45f,
+                    cx - r * 0.62f, tipY + r * 0.78f,
+                    cx, tipY
+            );
+            dropPath.close();
+            canvas.drawPath(dropPath, strokePaint);
+
+            // Inner specular highlight arc (glass sheen inside the droplet)
+            float innerR = r * 0.58f;
+            highlightArc.set(cx - innerR, baseCy - innerR, cx + innerR, baseCy + innerR);
+            strokePaint.setStrokeWidth(1.5f * density);
+            canvas.drawArc(highlightArc, 125f, 52f, false, strokePaint);
+            strokePaint.setStrokeWidth(1.9f * density);
+
+            // Small top-right sparkle dot
+            canvas.drawCircle(cx + r * 1.12f, tipY + 2.8f * density, 1.35f * density, sparklePaint);
+        }
     }
 }

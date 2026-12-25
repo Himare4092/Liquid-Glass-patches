@@ -31,13 +31,12 @@ import java.util.Locale;
  * - Zero XML resources & zero ModalActivity hooks -> 100% conflict-free with Piko.
  * - Keeps the upper screen visible with minimal dim so every slider updates the live
  *   Instagram surfaces in real time.
- * - Exposes all 8 optical settings independently per surface (plus dedicated Magnifier Lens tab).
+ * - Exposes all 8 optical settings independently per surface.
  */
 public final class LiquidGlassSettingsDialog {
 
-    private static final int TAB_LENS = -1;
     private static WeakReference<Dialog> activeDialogRef = new WeakReference<>(null);
-    private static int selectedTabIndex = 0; // 0..GlassSurface.values().length-1, or TAB_LENS
+    private static int selectedTabIndex = 0; // 0..GlassSurface.values().length-1
 
     private LiquidGlassSettingsDialog() {
     }
@@ -198,43 +197,20 @@ public final class LiquidGlassSettingsDialog {
                     chipRow.addView(chip);
                 }
 
-                if (LiquidGlassConfig.PATCH_MAGNIFIER_LENS_INSTALLED) {
-                    boolean selected = (selectedTabIndex == TAB_LENS);
-                    Button lensChip = makePillButton(
-                            activity,
-                            "拡大レンズ",
-                            selected ? accentColor : cardBg,
-                            selected ? Color.WHITE : textPrimary,
-                            density
-                    );
-                    lensChip.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            selectedTabIndex = TAB_LENS;
-                            renderAll[0].run();
-                        }
-                    });
-                    chipRow.addView(lensChip);
-                }
-
                 bodyContainer.removeAllViews();
-                if (selectedTabIndex == TAB_LENS && LiquidGlassConfig.PATCH_MAGNIFIER_LENS_INSTALLED) {
-                    buildLensPanel(activity, bodyContainer, cardBg, strokeCol, textPrimary, textSecondary, density);
-                } else {
-                    int idx = Math.max(0, Math.min(surfaces.length - 1, selectedTabIndex));
-                    buildSurfacePanel(
-                            activity,
-                            bodyContainer,
-                            surfaces[idx],
-                            cardBg,
-                            strokeCol,
-                            textPrimary,
-                            textSecondary,
-                            accentColor,
-                            density,
-                            renderAll[0]
-                    );
-                }
+                int idx = Math.max(0, Math.min(surfaces.length - 1, selectedTabIndex));
+                buildSurfacePanel(
+                        activity,
+                        bodyContainer,
+                        surfaces[idx],
+                        cardBg,
+                        strokeCol,
+                        textPrimary,
+                        textSecondary,
+                        accentColor,
+                        density,
+                        renderAll[0]
+                );
 
                 // Global & footer card
                 buildGlobalCard(activity, bodyContainer, cardBg, strokeCol, textPrimary, textSecondary, density, renderAll[0]);
@@ -406,52 +382,6 @@ public final class LiquidGlassSettingsDialog {
         parent.addView(card);
     }
 
-    private static void buildLensPanel(
-            Context ctx,
-            LinearLayout parent,
-            int cardBg,
-            int strokeCol,
-            int textPrimary,
-            int textSecondary,
-            float density
-    ) {
-        LinearLayout card = makeCard(ctx, cardBg, strokeCol, density);
-
-        addSwitchRow(ctx, card, "iOS 26 風 拡大レンズを有効化", LiquidGlassConfig.getLensEnabledPref(), textPrimary, density,
-                new CompoundButton.OnCheckedChangeListener() {
-                    @Override
-                    public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                        LiquidGlassConfig.setLensEnabled(isChecked);
-                    }
-                });
-
-        addSliderRow(ctx, card, "レンズサイズ", LiquidGlassConfig.getLensSizePercent(), 80, 160, "%",
-                textPrimary, textSecondary, density, new IntConsumer() {
-                    @Override
-                    public void accept(int value) {
-                        LiquidGlassConfig.setLensSizePercent(value);
-                    }
-                });
-
-        addSliderRow(ctx, card, "レンズぼかし量", Math.round(LiquidGlassConfig.getLensBlurDp()), 0, 32, " dp",
-                textPrimary, textSecondary, density, new IntConsumer() {
-                    @Override
-                    public void accept(int value) {
-                        LiquidGlassConfig.setLensBlurDp((float) value);
-                    }
-                });
-
-        addSliderRow(ctx, card, "レンズ透明度", LiquidGlassConfig.getLensAlphaPercent(), 0, 65, "%",
-                textPrimary, textSecondary, density, new IntConsumer() {
-                    @Override
-                    public void accept(int value) {
-                        LiquidGlassConfig.setLensAlphaPercent(value);
-                    }
-                });
-
-        parent.addView(card);
-    }
-
     private static void buildGlobalCard(
             Context ctx,
             LinearLayout parent,
@@ -508,7 +438,7 @@ public final class LiquidGlassSettingsDialog {
         card.addView(resetBtn);
 
         TextView hint = new TextView(ctx);
-        hint.setText("ヒント: 画面のどこでも3本指タップ、または下部ナビバー長押しでいつでもこの設定画面を開けます。");
+        hint.setText("ヒント: プロフィール画面右上の Liquid Glass アイコンからいつでもこの設定画面を開けます。");
         hint.setTextColor(textSecondary);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         hint.setPadding(0, dp(density, 8), 0, 0);

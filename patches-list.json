@@ -94,44 +94,8 @@
       ]
     },
     {
-      "name": "Liquid Glass Magnifier Lens",
-      "description": "Adds an iOS 26-style floating magnifying glass lens when touching or sliding across the bottom navigation bar.",
-      "default": true,
-      "category": null,
-      "compatiblePackages": [
-        {
-          "packageName": "com.instagram.android",
-          "name": "Instagram",
-          "description": null,
-          "apkFileType": "APKM",
-          "appIconColor": "#FC483C",
-          "signatures": null,
-          "formFactor": "MOBILE",
-          "targets": [
-            {
-              "version": "458.0.0.58.163",
-              "versionCodes": {
-                "ARM64_V8A": 386421780
-              },
-              "isExperimental": false,
-              "minSdk": 28,
-              "description": null
-            },
-            {
-              "version": null,
-              "versionCodes": null,
-              "isExperimental": true,
-              "minSdk": 28,
-              "description": null
-            }
-          ]
-        }
-      ],
-      "options": []
-    },
-    {
       "name": "Liquid Glass Settings",
-      "description": "Adds a live in-app settings panel (open via 3-finger tap anywhere or long-pressing the bottom navigation bar) with independent per-surface 8-parameter optical controls and magnifier lens controls. Does not touch ModalActivity or Piko settings.",
+      "description": "Adds a live in-app settings panel accessible from a dedicated Liquid Glass icon button in the Profile screen's top-right action bar, with independent per-surface 8-parameter optical controls. Does not touch ModalActivity or Piko settings.",
       "default": true,
       "category": null,
       "compatiblePackages": [

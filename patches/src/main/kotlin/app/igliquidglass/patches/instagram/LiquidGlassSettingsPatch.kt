@@ -5,7 +5,7 @@ import app.morphe.patcher.patch.patch
 @Suppress("unused")
 val liquidGlassSettingsPatch = patch(
     name = "Liquid Glass Settings",
-    description = "Adds a live in-app settings panel (open via 3-finger tap anywhere or long-pressing the bottom navigation bar) with independent per-surface 8-parameter optical controls and magnifier lens controls. Does not touch ModalActivity or Piko settings.",
+    description = "Adds a live in-app settings panel accessible from a dedicated Liquid Glass icon button in the Profile screen's top-right action bar, with independent per-surface 8-parameter optical controls. Does not touch ModalActivity or Piko settings.",
     default = true,
 ) {
     compatibleWith(Constants.COMPATIBILITY_INSTAGRAM)
