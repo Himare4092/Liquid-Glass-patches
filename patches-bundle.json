@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-25T13:33:44",
-  "description": "## [1.0.0-dev.2](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.1...v1.0.0-dev.2) (2026-12-25)\n\n### ✨ New Features\n\n* **settings:** add Profile top-right Liquid Glass settings button and remove gesture triggers ([5a5b9d2](https://github.com/Himare4092/Liquid-Glass-patches/commit/5a5b9d22e4720248a457efd3bdfd738835a99d82))\n\n### 🐛 Bug Fixes\n\n* **nav-bar:** remove unused Magnifier Lens patch and overlay ([40aeffe](https://github.com/Himare4092/Liquid-Glass-patches/commit/40aeffe74236d93d098c670a1cb7a4b8b39adfdf))\n* **shader:** eliminate medial-axis refraction split line and end-cap pinch ([a7e4ba0](https://github.com/Himare4092/Liquid-Glass-patches/commit/a7e4ba0a02a4f9e94311efee3089d84be488c2fd))",
-  "download_url": "https://github.com/Himare4092/Liquid-Glass-patches/releases/download/v1.0.0-dev.2/patches-1.0.0-dev.2.mpp",
+  "created_at": "2026-12-25T14:15:38",
+  "description": "## [1.0.0-dev.3](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-25)\n\n### 🐛 Bug Fixes\n\n* **tablet:** hook shared large-screen width check for Force Bottom Nav Bar and harden settings/GPU rendering on tablets ([0d2d8fa](https://github.com/Himare4092/Liquid-Glass-patches/commit/0d2d8fa018e3b4f4416b0b67b922800f590ebaca))",
+  "download_url": "https://github.com/Himare4092/Liquid-Glass-patches/releases/download/v1.0.0-dev.3/patches-1.0.0-dev.3.mpp",
   "signature_download_url": "",
-  "version": "1.0.0-dev.2"
+  "version": "1.0.0-dev.3"
 }
