@@ -21,7 +21,7 @@ configurations.configureEach {
 patches {
     about {
         name = "Liquid Glass Patches"
-        description = "iOS 26-style Liquid Glass AGSL refraction, per-surface controls, magnifier lens, and in-app settings for Instagram (Piko-compatible)"
+        description = "iOS 26-style Liquid Glass AGSL refraction, per-surface controls, and in-app settings for Instagram (Piko-compatible)"
         source = "git@github.com:Himare4092/Liquid-Glass-patches.git"
         author = "Himare4092"
         contact = "na"

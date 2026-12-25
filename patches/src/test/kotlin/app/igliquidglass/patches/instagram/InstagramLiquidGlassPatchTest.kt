@@ -46,11 +46,10 @@ class InstagramLiquidGlassPatchTest {
     fun `patch metadata and Piko isolation invariants hold`() {
         val patches = listOf(
             liquidGlassPatch,
-            liquidGlassMagnifierPatch,
             liquidGlassSettingsPatch,
             forceBottomNavBarPatch,
         )
-        assertEquals(4, patches.size)
+        assertEquals(3, patches.size)
         for (p in patches) {
             assertNotNull(p.name)
             assertFalse(p.name!!.contains("Piko", ignoreCase = true))
@@ -75,7 +74,6 @@ class InstagramLiquidGlassPatchTest {
         val verificationPatch = patch {
             dependsOn(
                 liquidGlassPatch,
-                liquidGlassMagnifierPatch,
                 liquidGlassSettingsPatch,
                 forceBottomNavBarPatch,
             )
@@ -95,10 +93,6 @@ class InstagramLiquidGlassPatchTest {
                 assertNotNull(
                     classDefByOrNull("Lapp/igliquidglass/extension/LiquidGlassSettingsDialog;"),
                     "LiquidGlassSettingsDialog must be present",
-                )
-                assertNotNull(
-                    classDefByOrNull("Lapp/igliquidglass/extension/LiquidGlassMagnifierOverlay;"),
-                    "LiquidGlassMagnifierOverlay must be present",
                 )
 
                 // 2. Verify InstagramAppShell.onCreate invokes LiquidGlassRuntime.init at the end (far from Piko's invoke-super+1)
@@ -125,7 +119,6 @@ class InstagramLiquidGlassPatchTest {
                     "PATCH_LIQUID_GLASS_ENABLED:Z",
                     "PATCH_FLOATING_TAB_BAR_DEFAULT:Z",
                     "PATCH_DEFAULT_NAV_ALPHA:F",
-                    "PATCH_MAGNIFIER_LENS_INSTALLED:Z",
                     "PATCH_SETTINGS_UI_INSTALLED:Z",
                     "PATCH_FORCE_BOTTOM_NAV_INSTALLED:Z",
                 )) {
@@ -179,7 +172,6 @@ class InstagramLiquidGlassPatchTest {
             ).use { patcher ->
                 patcher += setOf(
                     liquidGlassPatch,
-                    liquidGlassMagnifierPatch,
                     liquidGlassSettingsPatch,
                     forceBottomNavBarPatch,
                     verificationPatch,

@@ -19,7 +19,6 @@ public final class LiquidGlassConfig {
     // Patch-time configurable defaults (written by Morphe patches at build/patch time).
     public static boolean PATCH_LIQUID_GLASS_ENABLED = true;
     public static boolean PATCH_FLOATING_TAB_BAR_DEFAULT = true;
-    public static boolean PATCH_MAGNIFIER_LENS_INSTALLED = false;
     public static boolean PATCH_SETTINGS_UI_INSTALLED = false;
     public static boolean PATCH_FORCE_BOTTOM_NAV_INSTALLED = false;
     public static float PATCH_DEFAULT_NAV_ALPHA = 0.20f;
@@ -31,12 +30,6 @@ public final class LiquidGlassConfig {
     private static volatile boolean floatingTabBarEnabled = true;
     private static volatile boolean forceBottomNavEnabled = true;
     private static volatile boolean highQualityBackdrop = true;
-
-    // Independent magnifier lens settings
-    private static volatile boolean lensEnabled = true;
-    private static volatile int lensSizePercent = 100;  // 80 .. 160
-    private static volatile float lensBlurDp = 10.0f;   // 0 .. 32
-    private static volatile int lensAlphaPercent = 14;  // 0 .. 65
 
     // Per-surface independent configurations (never overwritten by a single global style)
     private static final EnumMap<GlassSurface, SurfaceOpticsConfig> SURFACES =
@@ -67,11 +60,6 @@ public final class LiquidGlassConfig {
             floatingTabBarEnabled = prefs.getBoolean("floating_tab_bar", PATCH_FLOATING_TAB_BAR_DEFAULT);
             forceBottomNavEnabled = prefs.getBoolean("force_bottom_nav", PATCH_FORCE_BOTTOM_NAV_INSTALLED);
             highQualityBackdrop = prefs.getBoolean("high_quality_backdrop", true);
-
-            lensEnabled = prefs.getBoolean("lens_enabled", PATCH_MAGNIFIER_LENS_INSTALLED);
-            lensSizePercent = clampInt(prefs.getInt("lens_size_pct", 100), 80, 160);
-            lensBlurDp = clampFloat(prefs.getFloat("lens_blur_dp", 10.0f), 0.0f, 32.0f);
-            lensAlphaPercent = clampInt(prefs.getInt("lens_alpha_pct", 14), 0, 65);
 
             SURFACES.clear();
             for (GlassSurface s : GlassSurface.values()) {
@@ -169,62 +157,6 @@ public final class LiquidGlassConfig {
         notifyChanged();
     }
 
-    public static boolean isMagnifierLensEnabled() {
-        return PATCH_MAGNIFIER_LENS_INSTALLED && isMasterEnabled() && lensEnabled;
-    }
-
-    public static boolean getLensEnabledPref() {
-        return lensEnabled;
-    }
-
-    public static void setLensEnabled(boolean enabled) {
-        lensEnabled = enabled;
-        SharedPreferences p = prefs;
-        if (p != null) {
-            p.edit().putBoolean("lens_enabled", enabled).apply();
-        }
-        notifyChanged();
-    }
-
-    public static int getLensSizePercent() {
-        return lensSizePercent;
-    }
-
-    public static void setLensSizePercent(int percent) {
-        lensSizePercent = clampInt(percent, 80, 160);
-        SharedPreferences p = prefs;
-        if (p != null) {
-            p.edit().putInt("lens_size_pct", lensSizePercent).apply();
-        }
-        notifyChanged();
-    }
-
-    public static float getLensBlurDp() {
-        return lensBlurDp;
-    }
-
-    public static void setLensBlurDp(float dp) {
-        lensBlurDp = clampFloat(dp, 0.0f, 32.0f);
-        SharedPreferences p = prefs;
-        if (p != null) {
-            p.edit().putFloat("lens_blur_dp", lensBlurDp).apply();
-        }
-        notifyChanged();
-    }
-
-    public static int getLensAlphaPercent() {
-        return lensAlphaPercent;
-    }
-
-    public static void setLensAlphaPercent(int percent) {
-        lensAlphaPercent = clampInt(percent, 0, 65);
-        SharedPreferences p = prefs;
-        if (p != null) {
-            p.edit().putInt("lens_alpha_pct", lensAlphaPercent).apply();
-        }
-        notifyChanged();
-    }
-
     public static SurfaceOpticsConfig getSurfaceConfig(GlassSurface surface) {
         synchronized (LiquidGlassConfig.class) {
             SurfaceOpticsConfig cfg = SURFACES.get(surface);
@@ -298,10 +230,6 @@ public final class LiquidGlassConfig {
             floatingTabBarEnabled = PATCH_FLOATING_TAB_BAR_DEFAULT;
             forceBottomNavEnabled = PATCH_FORCE_BOTTOM_NAV_INSTALLED;
             highQualityBackdrop = true;
-            lensEnabled = PATCH_MAGNIFIER_LENS_INSTALLED;
-            lensSizePercent = 100;
-            lensBlurDp = 10.0f;
-            lensAlphaPercent = 14;
 
             SharedPreferences p = prefs;
             SharedPreferences.Editor ed = p != null ? p.edit().clear() : null;
@@ -318,21 +246,9 @@ public final class LiquidGlassConfig {
                 ed.putBoolean("floating_tab_bar", floatingTabBarEnabled);
                 ed.putBoolean("force_bottom_nav", forceBottomNavEnabled);
                 ed.putBoolean("high_quality_backdrop", highQualityBackdrop);
-                ed.putBoolean("lens_enabled", lensEnabled);
-                ed.putInt("lens_size_pct", lensSizePercent);
-                ed.putFloat("lens_blur_dp", lensBlurDp);
-                ed.putInt("lens_alpha_pct", lensAlphaPercent);
                 ed.apply();
             }
         }
         notifyChanged();
-    }
-
-    private static int clampInt(int v, int min, int max) {
-        return Math.max(min, Math.min(max, v));
-    }
-
-    private static float clampFloat(float v, float min, float max) {
-        return Math.max(min, Math.min(max, v));
     }
 }
