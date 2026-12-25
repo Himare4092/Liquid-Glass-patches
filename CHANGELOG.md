@@ -1,3 +1,9 @@
+## [1.0.0-dev.3](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-25)
+
+### 🐛 Bug Fixes
+
+* **tablet:** hook shared large-screen width check for Force Bottom Nav Bar and harden settings/GPU rendering on tablets ([0d2d8fa](https://github.com/Himare4092/Liquid-Glass-patches/commit/0d2d8fa018e3b4f4416b0b67b922800f590ebaca))
+
 ## [1.0.0-dev.2](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.1...v1.0.0-dev.2) (2026-12-25)
 
 ### ✨ New Features
