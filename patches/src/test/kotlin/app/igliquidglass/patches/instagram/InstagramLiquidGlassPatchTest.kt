@@ -155,8 +155,29 @@ class InstagramLiquidGlassPatchTest {
 
                 val igModified = modifiedNames.filterNot { it.startsWith("Lapp/igliquidglass/") }
                 assertTrue(
-                    igModified.size >= 4,
-                    "Expected >= 4 Instagram classes hooked (AppShell, FloatingTabBarFlag, CapsuleDraw, MainTabUtil), got: $igModified",
+                    igModified.size >= 5,
+                    "Expected >= 5 Instagram classes hooked (AppShell, FloatingTabBarFlag, CapsuleDraw, MainTabUtil, LargeScreenWidthCheck), got: $igModified",
+                )
+
+                // Verify the shared (I)Z large-screen width breakpoint was actually hooked
+                var hookedWidthCheckCount = 0
+                classDefForEach { cls ->
+                    if (cls is MutableClass && !cls.type.startsWith("Lapp/igliquidglass/")) {
+                        for (m in cls.methods) {
+                            if (m.parameterTypes == listOf("I") && m.returnType == "Z") {
+                                val callsForceBottom = m.implementation?.instructions?.any { insn ->
+                                    (insn as? ReferenceInstruction)?.reference?.toString()
+                                        ?.contains("${Constants.RUNTIME_CLASS}->shouldForceBottomNavBar()Z") == true
+                                } == true
+                                if (callsForceBottom) hookedWidthCheckCount++
+                            }
+                        }
+                    }
+                }
+                assertEquals(
+                    1,
+                    hookedWidthCheckCount,
+                    "Expected exactly 1 shared (I)Z large-screen width breakpoint method hooked by ForceBottomNavBarPatch",
                 )
 
                 verifiedInContext = true

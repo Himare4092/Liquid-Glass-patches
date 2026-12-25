@@ -15,7 +15,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
-import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -57,8 +56,17 @@ public final class LiquidGlassBackdropDrawable extends Drawable {
     private final int[] hostLoc = new int[2];
     private final int[] rootLoc = new int[2];
 
+    private static final int MAX_BACKDROP_NODE_DIM = 1024;
+
     private RenderNode backdropNode;
-    private RuntimeShader runtimeShader;
+    private RenderEffect cachedEffect;
+    private int cachedEffectGen = -1;
+    private int cachedEffectW = -1;
+    private int cachedEffectH = -1;
+    private int cachedEffectMargin = -1;
+    private boolean cachedEffectDark = false;
+    private boolean hasCachedEffect = false;
+
     private int lastConfigGen = -1;
     private long lastCaptureMs = 0L;
     private boolean forceDarkOverride = false;
@@ -73,10 +81,6 @@ public final class LiquidGlassBackdropDrawable extends Drawable {
 
         fallbackRimPaint.setStyle(Paint.Style.STROKE);
         fallbackRimPaint.setStrokeWidth(Math.max(1.0f, 1.1f * density));
-
-        if (Build.VERSION.SDK_INT >= 33 && LiquidGlassShaderEngine.isAgslAvailable()) {
-            this.runtimeShader = LiquidGlassShaderEngine.createSurfaceShader();
-        }
     }
 
     public static boolean isCapturing() {
@@ -103,12 +107,16 @@ public final class LiquidGlassBackdropDrawable extends Drawable {
     public void release() {
         if (Build.VERSION.SDK_INT >= 29 && backdropNode != null) {
             try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    backdropNode.setRenderEffect(null);
+                }
                 backdropNode.discardDisplayList();
             } catch (Throwable ignored) {
             }
             backdropNode = null;
         }
-        runtimeShader = null;
+        cachedEffect = null;
+        hasCachedEffect = false;
     }
 
     private boolean resolveIsDark(View host) {
@@ -153,40 +161,43 @@ public final class LiquidGlassBackdropDrawable extends Drawable {
 
     @Override
     public void draw(Canvas canvas) {
-        if (isCapturing()) {
+        if (canvas == null || isCapturing()) {
             return;
         }
-        View host = hostViewRef.get();
-        if (host == null || !LiquidGlassConfig.isMasterEnabled()) {
-            return;
-        }
-        SurfaceOpticsConfig cfg = LiquidGlassConfig.getSurfaceConfig(surface);
-        if (!cfg.enabled) {
-            return;
-        }
+        try {
+            View host = hostViewRef.get();
+            if (host == null || !host.isAttachedToWindow() || !LiquidGlassConfig.isMasterEnabled()) {
+                return;
+            }
+            SurfaceOpticsConfig cfg = LiquidGlassConfig.getSurfaceConfig(surface);
+            if (!cfg.enabled) {
+                return;
+            }
 
-        Rect bounds = getBounds();
-        int w = bounds.width();
-        int h = bounds.height();
-        if (w <= 2 || h <= 2) {
-            return;
-        }
+            Rect bounds = getBounds();
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 2 || h <= 2) {
+                return;
+            }
 
-        boolean isDark = resolveIsDark(host);
-        float[] r4 = new float[4]; // TL, TR, BR, BL
-        computeCornerRadii(w, h, r4);
-        rectF.set(bounds);
+            boolean isDark = resolveIsDark(host);
+            float[] r4 = new float[4]; // TL, TR, BR, BL
+            computeCornerRadii(w, h, r4);
+            rectF.set(bounds);
 
-        if (drawDropShadow) {
-            drawSoftShadow(canvas, rectF, r4, isDark);
-        }
+            if (drawDropShadow) {
+                drawSoftShadow(canvas, rectF, r4, isDark);
+            }
 
-        boolean renderedGpu = false;
-        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
-            renderedGpu = drawHardwareLiquidGlass(canvas, host, bounds, cfg, r4, isDark);
-        }
-        if (!renderedGpu) {
-            drawFallbackGlass(canvas, rectF, cfg, r4, isDark);
+            boolean renderedGpu = false;
+            if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
+                renderedGpu = drawHardwareLiquidGlass(canvas, host, bounds, cfg, r4, isDark);
+            }
+            if (!renderedGpu) {
+                drawFallbackGlass(canvas, rectF, cfg, r4, isDark);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -201,94 +212,139 @@ public final class LiquidGlassBackdropDrawable extends Drawable {
         if (Build.VERSION.SDK_INT < 31) {
             return false;
         }
-        View root = findCaptureRoot(host);
-        if (root == null || root == host) {
-            return false;
-        }
-
-        int w = bounds.width();
-        int h = bounds.height();
-        float blurPx = cfg.blurRadiusDp * density;
-        float dispPx = Math.min(cfg.refractionDispDp, SurfaceOpticsConfig.MAX_DISPLACEMENT_DP) * density;
-        int marginPx = Math.round(Math.min(Math.max(blurPx, dispPx * 0.65f) + 8.0f * density, 52.0f * density));
-        int nodeW = w + marginPx * 2;
-        int nodeH = h + marginPx * 2;
-
-        if (backdropNode == null) {
-            backdropNode = new RenderNode("iglg_" + surface.key);
-        }
-
-        long now = SystemClock.uptimeMillis();
-        int gen = LiquidGlassConfig.getGeneration();
-        boolean needsRecapture = (gen != lastConfigGen)
-                || !backdropNode.hasDisplayList()
-                || (now - lastCaptureMs) >= (LiquidGlassConfig.isHighQualityBackdrop() ? 14L : 32L);
-
-        if (needsRecapture) {
-            host.getLocationInWindow(hostLoc);
-            root.getLocationInWindow(rootLoc);
-            int relX = (hostLoc[0] - rootLoc[0]) + bounds.left;
-            int relY = (hostLoc[1] - rootLoc[1]) + bounds.top;
-
-            backdropNode.setPosition(0, 0, nodeW, nodeH);
-            boolean captured = false;
-            CAPTURING.set(Boolean.TRUE);
-            try {
-                Canvas rc = backdropNode.beginRecording(nodeW, nodeH);
-                try {
-                    // Neutral backdrop base prevents black fringes at window edges
-                    rc.drawColor(isDark ? 0xFF0E1014 : 0xFFF2F4F8);
-                    rc.translate(marginPx - relX, marginPx - relY);
-                    rc.clipRect(
-                            relX - marginPx,
-                            relY - marginPx,
-                            relX + w + marginPx,
-                            relY + h + marginPx
-                    );
-                    captureBehindTarget(root, host, rc);
-                    captured = true;
-                } finally {
-                    backdropNode.endRecording();
-                }
-            } catch (Throwable t) {
-                captured = false;
-            } finally {
-                CAPTURING.set(Boolean.FALSE);
-            }
-            if (!captured) {
+        try {
+            View root = findCaptureRoot(host);
+            if (root == null || root == host || !root.isAttachedToWindow()) {
                 return false;
             }
-            lastCaptureMs = now;
-            lastConfigGen = gen;
-        }
 
-        RenderEffect effect = LiquidGlassShaderEngine.buildSurfaceRenderEffect(
-                runtimeShader,
-                cfg,
-                w,
-                h,
-                marginPx,
-                r4[0], r4[1], r4[2], r4[3],
-                density,
-                isDark
-        );
-        backdropNode.setRenderEffect(effect);
+            int w = bounds.width();
+            int h = bounds.height();
+            float blurPx = cfg.blurRadiusDp * density;
+            float dispPx = Math.min(cfg.refractionDispDp, SurfaceOpticsConfig.MAX_DISPLACEMENT_DP) * density;
+            int marginPx = Math.round(Math.min(Math.max(blurPx, dispPx * 0.65f) + 8.0f * density, 48.0f * density));
+            int rawNodeW = w + marginPx * 2;
+            int rawNodeH = h + marginPx * 2;
+            if (rawNodeW <= 2 || rawNodeH <= 2) {
+                return false;
+            }
 
-        int save = canvas.save();
-        try {
-            buildRoundedPath(bounds, r4);
-            canvas.clipPath(clipPath);
-            canvas.translate(bounds.left - marginPx, bounds.top - marginPx);
-            canvas.drawRenderNode(backdropNode);
-        } finally {
-            canvas.restoreToCount(save);
-        }
+            // Downscale very large tablet surfaces (e.g. 2560px bars on Galaxy Tab S11) so GPU
+            // offscreen RenderNode + blur + AGSL shader never exceeds safe tile/memory budgets.
+            int maxRawDim = Math.max(rawNodeW, rawNodeH);
+            float scale = (maxRawDim > MAX_BACKDROP_NODE_DIM)
+                    ? Math.max(0.25f, (float) MAX_BACKDROP_NODE_DIM / (float) maxRawDim)
+                    : 1.0f;
+            int scaledW = Math.max(4, Math.round(w * scale));
+            int scaledH = Math.max(4, Math.round(h * scale));
+            int scaledMargin = Math.max(2, Math.round(marginPx * scale));
+            int nodeW = scaledW + scaledMargin * 2;
+            int nodeH = scaledH + scaledMargin * 2;
 
-        // On API 31-32 (blur-only without AGSL), paint specular + Fresnel + tint overlay in Java
-        if (Build.VERSION.SDK_INT < 33 || runtimeShader == null) {
-            drawOverlayHighlights(canvas, rectF, cfg, r4, isDark, true);
+            if (backdropNode == null) {
+                backdropNode = new RenderNode("iglg_" + surface.key);
+            }
+
+            long now = SystemClock.uptimeMillis();
+            int gen = LiquidGlassConfig.getGeneration();
+            boolean needsRecapture = (gen != lastConfigGen)
+                    || !backdropNode.hasDisplayList()
+                    || (now - lastCaptureMs) >= (LiquidGlassConfig.isHighQualityBackdrop() ? 16L : 33L);
+
+            if (needsRecapture) {
+                host.getLocationInWindow(hostLoc);
+                root.getLocationInWindow(rootLoc);
+                int relX = (hostLoc[0] - rootLoc[0]) + bounds.left;
+                int relY = (hostLoc[1] - rootLoc[1]) + bounds.top;
+
+                backdropNode.setPosition(0, 0, nodeW, nodeH);
+                boolean captured = false;
+                CAPTURING.set(Boolean.TRUE);
+                try {
+                    Canvas rc = backdropNode.beginRecording(nodeW, nodeH);
+                    try {
+                        // Neutral backdrop base prevents black fringes at window edges
+                        rc.drawColor(isDark ? 0xFF0E1014 : 0xFFF2F4F8);
+                        if (scale < 0.999f) {
+                            rc.scale(scale, scale);
+                        }
+                        rc.translate(marginPx - relX, marginPx - relY);
+                        rc.clipRect(
+                                relX - marginPx,
+                                relY - marginPx,
+                                relX + w + marginPx,
+                                relY + h + marginPx
+                        );
+                        captureBehindTarget(root, host, rc);
+                        captured = true;
+                    } finally {
+                        backdropNode.endRecording();
+                    }
+                } catch (Throwable t) {
+                    captured = false;
+                } finally {
+                    CAPTURING.set(Boolean.FALSE);
+                }
+                if (!captured) {
+                    return false;
+                }
+                lastCaptureMs = now;
+                lastConfigGen = gen;
+            }
+
+            // Rebuild RenderEffect ONLY when config, dimensions, or theme actually change.
+            // Never mutate an existing RuntimeShader in-place while RenderThread may be reading it.
+            boolean effectDirty = !hasCachedEffect
+                    || cachedEffectGen != gen
+                    || cachedEffectW != scaledW
+                    || cachedEffectH != scaledH
+                    || cachedEffectMargin != scaledMargin
+                    || cachedEffectDark != isDark;
+            if (effectDirty) {
+                cachedEffect = LiquidGlassShaderEngine.buildSurfaceRenderEffect(
+                        cfg,
+                        scaledW,
+                        scaledH,
+                        scaledMargin,
+                        r4[0] * scale,
+                        r4[1] * scale,
+                        r4[2] * scale,
+                        r4[3] * scale,
+                        density * scale,
+                        isDark
+                );
+                cachedEffectGen = gen;
+                cachedEffectW = scaledW;
+                cachedEffectH = scaledH;
+                cachedEffectMargin = scaledMargin;
+                cachedEffectDark = isDark;
+                hasCachedEffect = true;
+                backdropNode.setRenderEffect(cachedEffect);
+            }
+
+            int save = canvas.save();
+            try {
+                buildRoundedPath(bounds, r4);
+                canvas.clipPath(clipPath);
+                canvas.translate(bounds.left - marginPx, bounds.top - marginPx);
+                if (scale < 0.999f) {
+                    float invScale = (float) rawNodeW / (float) nodeW;
+                    float invScaleY = (float) rawNodeH / (float) nodeH;
+                    canvas.scale(invScale, invScaleY);
+                }
+                canvas.drawRenderNode(backdropNode);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+
+            // On API 31-32 (blur-only without AGSL), paint specular + Fresnel + tint overlay in Java
+            if (Build.VERSION.SDK_INT < 33 || !LiquidGlassShaderEngine.isAgslAvailable()) {
+                drawOverlayHighlights(canvas, rectF, cfg, r4, isDark, true);
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
-        return true;
     }
 
     /**

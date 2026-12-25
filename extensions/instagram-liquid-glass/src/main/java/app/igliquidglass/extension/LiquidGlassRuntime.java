@@ -79,6 +79,7 @@ public final class LiquidGlassRuntime {
 
                 @Override
                 public void onActivityDestroyed(Activity activity) {
+                    LiquidGlassSettingsDialog.dismissForActivity(activity);
                     LiquidGlassSurfaceBinder binder;
                     synchronized (BINDERS) {
                         binder = BINDERS.remove(activity);
@@ -117,61 +118,65 @@ public final class LiquidGlassRuntime {
         if (capsuleDrawable == null || canvas == null) {
             return false;
         }
-        if (LiquidGlassBackdropDrawable.isCapturing()) {
-            // Skip drawing during backdrop capture so the capsule never captures itself
-            return true;
-        }
-        if (!LiquidGlassConfig.isMasterEnabled()) {
-            return false;
-        }
-        SurfaceOpticsConfig navCfg = LiquidGlassConfig.getSurfaceConfig(GlassSurface.NAV_BAR);
-        if (!navCfg.enabled) {
-            return false;
-        }
+        try {
+            if (LiquidGlassBackdropDrawable.isCapturing()) {
+                // Skip drawing during backdrop capture so the capsule never captures itself
+                return true;
+            }
+            if (!LiquidGlassConfig.isMasterEnabled()) {
+                return false;
+            }
+            SurfaceOpticsConfig navCfg = LiquidGlassConfig.getSurfaceConfig(GlassSurface.NAV_BAR);
+            if (!navCfg.enabled) {
+                return false;
+            }
 
-        Activity top = topActivityRef.get();
-        if (top == null) {
-            return false;
-        }
-        LiquidGlassSurfaceBinder binder;
-        synchronized (BINDERS) {
-            binder = BINDERS.get(top);
-        }
-        ViewGroup tabBar = binder != null ? binder.getCurrentTabBar() : null;
-        if (tabBar == null) {
-            int tabBarId = GlassSurface.resolveId(top, "tab_bar");
-            if (tabBarId != 0) {
-                android.view.View found = top.findViewById(tabBarId);
-                if (found instanceof ViewGroup) {
-                    tabBar = (ViewGroup) found;
+            Activity top = topActivityRef.get();
+            if (top == null || top.isFinishing() || top.isDestroyed()) {
+                return false;
+            }
+            LiquidGlassSurfaceBinder binder;
+            synchronized (BINDERS) {
+                binder = BINDERS.get(top);
+            }
+            ViewGroup tabBar = binder != null ? binder.getCurrentTabBar() : null;
+            if (tabBar == null || !tabBar.isAttachedToWindow()) {
+                int tabBarId = GlassSurface.resolveId(top, "tab_bar");
+                if (tabBarId != 0) {
+                    android.view.View found = top.findViewById(tabBarId);
+                    if (found instanceof ViewGroup) {
+                        tabBar = (ViewGroup) found;
+                    }
                 }
             }
-        }
-        if (tabBar == null) {
-            return false;
-        }
-
-        LiquidGlassBackdropDrawable glass;
-        synchronized (CAPSULE_GLASS_MAP) {
-            glass = CAPSULE_GLASS_MAP.get(capsuleDrawable);
-            if (glass == null) {
-                glass = new LiquidGlassBackdropDrawable(tabBar, GlassSurface.NAV_BAR);
-                glass.setDrawDropShadow(true);
-                CAPSULE_GLASS_MAP.put(capsuleDrawable, glass);
+            if (tabBar == null || !tabBar.isAttachedToWindow()) {
+                return false;
             }
-        }
 
-        // Accurately detect dark vs light tab bar state (e.g. Reels dark bar even in system light mode)
-        boolean isDarkBar = isColorDark(nativeColor);
-        glass.setDarkOverride(isDarkBar);
+            LiquidGlassBackdropDrawable glass;
+            synchronized (CAPSULE_GLASS_MAP) {
+                glass = CAPSULE_GLASS_MAP.get(capsuleDrawable);
+                if (glass == null) {
+                    glass = new LiquidGlassBackdropDrawable(tabBar, GlassSurface.NAV_BAR);
+                    glass.setDrawDropShadow(true);
+                    CAPSULE_GLASS_MAP.put(capsuleDrawable, glass);
+                }
+            }
 
-        Rect bounds = capsuleDrawable.getBounds();
-        if (bounds == null || bounds.isEmpty()) {
+            // Accurately detect dark vs light tab bar state (e.g. Reels dark bar even in system light mode)
+            boolean isDarkBar = isColorDark(nativeColor);
+            glass.setDarkOverride(isDarkBar);
+
+            Rect bounds = capsuleDrawable.getBounds();
+            if (bounds == null || bounds.isEmpty()) {
+                return false;
+            }
+            glass.setBounds(bounds);
+            glass.draw(canvas);
+            return true;
+        } catch (Throwable ignored) {
             return false;
         }
-        glass.setBounds(bounds);
-        glass.draw(canvas);
-        return true;
     }
 
     private static boolean isColorDark(int argb) {

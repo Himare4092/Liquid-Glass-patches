@@ -194,6 +194,9 @@ public final class SurfaceOpticsConfig {
     }
 
     private static float clamp(float v, float min, float max) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) {
+            return min;
+        }
         return Math.max(min, Math.min(max, v));
     }
 }

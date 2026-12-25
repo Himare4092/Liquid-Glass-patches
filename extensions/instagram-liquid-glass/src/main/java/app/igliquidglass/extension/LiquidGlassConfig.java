@@ -41,7 +41,11 @@ public final class LiquidGlassConfig {
     private static final AtomicInteger RING_CURSOR = new AtomicInteger(0);
     private static final AtomicInteger CONFIG_GENERATION = new AtomicInteger(1);
 
-    private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
+    public interface ConfigListener {
+        void onConfigChanged(boolean structuralChange);
+    }
+
+    private static final CopyOnWriteArrayList<ConfigListener> LISTENERS = new CopyOnWriteArrayList<>();
 
     private LiquidGlassConfig() {
     }
@@ -76,21 +80,21 @@ public final class LiquidGlassConfig {
         return CONFIG_GENERATION.get();
     }
 
-    public static void addListener(Runnable listener) {
+    public static void addListener(ConfigListener listener) {
         if (listener != null) {
             LISTENERS.addIfAbsent(listener);
         }
     }
 
-    public static void removeListener(Runnable listener) {
+    public static void removeListener(ConfigListener listener) {
         LISTENERS.remove(listener);
     }
 
-    private static void notifyChanged() {
+    private static void notifyChanged(boolean structuralChange) {
         CONFIG_GENERATION.incrementAndGet();
-        for (Runnable r : LISTENERS) {
+        for (ConfigListener l : LISTENERS) {
             try {
-                r.run();
+                l.onConfigChanged(structuralChange);
             } catch (Throwable ignored) {
             }
         }
@@ -109,9 +113,12 @@ public final class LiquidGlassConfig {
         masterEnabled = enabled;
         SharedPreferences p = prefs;
         if (p != null) {
-            p.edit().putBoolean("master_enabled", enabled).apply();
+            try {
+                p.edit().putBoolean("master_enabled", enabled).apply();
+            } catch (Throwable ignored) {
+            }
         }
-        notifyChanged();
+        notifyChanged(true);
     }
 
     public static boolean isFloatingTabBarForced() {
@@ -126,9 +133,12 @@ public final class LiquidGlassConfig {
         floatingTabBarEnabled = enabled;
         SharedPreferences p = prefs;
         if (p != null) {
-            p.edit().putBoolean("floating_tab_bar", enabled).apply();
+            try {
+                p.edit().putBoolean("floating_tab_bar", enabled).apply();
+            } catch (Throwable ignored) {
+            }
         }
-        notifyChanged();
+        notifyChanged(false);
     }
 
     public static boolean isForceBottomNavBarActive() {
@@ -139,9 +149,12 @@ public final class LiquidGlassConfig {
         forceBottomNavEnabled = enabled;
         SharedPreferences p = prefs;
         if (p != null) {
-            p.edit().putBoolean("force_bottom_nav", enabled).apply();
+            try {
+                p.edit().putBoolean("force_bottom_nav", enabled).apply();
+            } catch (Throwable ignored) {
+            }
         }
-        notifyChanged();
+        notifyChanged(false);
     }
 
     public static boolean isHighQualityBackdrop() {
@@ -152,9 +165,12 @@ public final class LiquidGlassConfig {
         highQualityBackdrop = enabled;
         SharedPreferences p = prefs;
         if (p != null) {
-            p.edit().putBoolean("high_quality_backdrop", enabled).apply();
+            try {
+                p.edit().putBoolean("high_quality_backdrop", enabled).apply();
+            } catch (Throwable ignored) {
+            }
         }
-        notifyChanged();
+        notifyChanged(false);
     }
 
     public static SurfaceOpticsConfig getSurfaceConfig(GlassSurface surface) {
@@ -169,20 +185,38 @@ public final class LiquidGlassConfig {
     }
 
     public static void updateSurfaceConfig(GlassSurface surface, SurfaceOpticsConfig newConfig) {
+        updateSurfaceConfig(surface, newConfig, true);
+    }
+
+    /**
+     * Updates a surface's optical config. During rapid slider drags, callers pass persist=false
+     * for smooth live preview without flooding SharedPreferences disk flushes, then persist=true on release.
+     */
+    public static void updateSurfaceConfig(GlassSurface surface, SurfaceOpticsConfig newConfig, boolean persist) {
         if (surface == null || newConfig == null) return;
         SurfaceOpticsConfig copy = newConfig.copy();
         copy.clamp();
+        boolean structuralChange = false;
         synchronized (LiquidGlassConfig.class) {
+            SurfaceOpticsConfig prev = SURFACES.get(surface);
+            if (prev == null || prev.enabled != copy.enabled) {
+                structuralChange = true;
+            }
             SURFACES.put(surface, copy);
             recordSnapshot(copy);
-            SharedPreferences p = prefs;
-            if (p != null) {
-                SharedPreferences.Editor ed = p.edit();
-                copy.saveTo(ed, surface);
-                ed.apply();
+            if (persist) {
+                SharedPreferences p = prefs;
+                if (p != null) {
+                    try {
+                        SharedPreferences.Editor ed = p.edit();
+                        copy.saveTo(ed, surface);
+                        ed.apply();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
-        notifyChanged();
+        notifyChanged(structuralChange);
     }
 
     public static void applyPresetToSurface(GlassSurface surface, String preset) {
@@ -242,13 +276,16 @@ public final class LiquidGlassConfig {
                 }
             }
             if (ed != null) {
-                ed.putBoolean("master_enabled", masterEnabled);
-                ed.putBoolean("floating_tab_bar", floatingTabBarEnabled);
-                ed.putBoolean("force_bottom_nav", forceBottomNavEnabled);
-                ed.putBoolean("high_quality_backdrop", highQualityBackdrop);
-                ed.apply();
+                try {
+                    ed.putBoolean("master_enabled", masterEnabled);
+                    ed.putBoolean("floating_tab_bar", floatingTabBarEnabled);
+                    ed.putBoolean("force_bottom_nav", forceBottomNavEnabled);
+                    ed.putBoolean("high_quality_backdrop", highQualityBackdrop);
+                    ed.apply();
+                } catch (Throwable ignored) {
+                }
             }
         }
-        notifyChanged();
+        notifyChanged(true);
     }
 }

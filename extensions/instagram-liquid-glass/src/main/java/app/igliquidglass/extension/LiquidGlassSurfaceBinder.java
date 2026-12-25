@@ -24,9 +24,7 @@ import android.widget.LinearLayout;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
@@ -45,7 +43,8 @@ public final class LiquidGlassSurfaceBinder {
     private final WeakReference<Activity> activityRef;
     private final WeakHashMap<View, GlassSurface> boundViews = new WeakHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable configListener;
+    private final LiquidGlassConfig.ConfigListener configListener;
+    private final Runnable coalescedRefreshRunnable;
 
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
     private ViewTreeObserver.OnPreDrawListener preDrawListener;
@@ -54,18 +53,37 @@ public final class LiquidGlassSurfaceBinder {
     private long lastScanMs = 0L;
     private long lastInvalidateMs = 0L;
     private boolean attached = false;
+    private volatile boolean refreshPosted = false;
+    private volatile boolean pendingStructuralScan = false;
 
     public LiquidGlassSurfaceBinder(Activity activity) {
         this.activityRef = new WeakReference<>(activity);
-        this.configListener = new Runnable() {
+        this.coalescedRefreshRunnable = new Runnable() {
             @Override
             public void run() {
-                mainHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
+                boolean doScan = pendingStructuralScan;
+                pendingStructuralScan = false;
+                refreshPosted = false;
+                try {
+                    if (doScan) {
                         refreshAllBoundViews();
+                    } else {
+                        invalidateVisibleGlassViews();
                     }
-                });
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        this.configListener = new LiquidGlassConfig.ConfigListener() {
+            @Override
+            public void onConfigChanged(boolean structuralChange) {
+                if (structuralChange) {
+                    pendingStructuralScan = true;
+                }
+                if (!refreshPosted) {
+                    refreshPosted = true;
+                    mainHandler.post(coalescedRefreshRunnable);
+                }
             }
         };
     }
@@ -85,24 +103,30 @@ public final class LiquidGlassSurfaceBinder {
         layoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
-                long now = SystemClock.uptimeMillis();
-                if (now - lastScanMs >= 260L) {
-                    lastScanMs = now;
-                    scanAndBind(decor);
+                try {
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastScanMs >= 260L) {
+                        lastScanMs = now;
+                        scanAndBind(decor);
+                    }
+                } catch (Throwable ignored) {
                 }
             }
         };
         preDrawListener = new ViewTreeObserver.OnPreDrawListener() {
             @Override
             public boolean onPreDraw() {
-                if (!LiquidGlassConfig.isMasterEnabled() || LiquidGlassBackdropDrawable.isCapturing()) {
-                    return true;
-                }
-                long now = SystemClock.uptimeMillis();
-                long minInterval = LiquidGlassConfig.isHighQualityBackdrop() ? 16L : 33L;
-                if (now - lastInvalidateMs >= minInterval) {
-                    lastInvalidateMs = now;
-                    invalidateVisibleGlassViews();
+                try {
+                    if (!LiquidGlassConfig.isMasterEnabled() || LiquidGlassBackdropDrawable.isCapturing()) {
+                        return true;
+                    }
+                    long now = SystemClock.uptimeMillis();
+                    long minInterval = LiquidGlassConfig.isHighQualityBackdrop() ? 16L : 33L;
+                    if (now - lastInvalidateMs >= minInterval) {
+                        lastInvalidateMs = now;
+                        invalidateVisibleGlassViews();
+                    }
+                } catch (Throwable ignored) {
                 }
                 return true;
             }
@@ -113,33 +137,43 @@ public final class LiquidGlassSurfaceBinder {
         decor.post(new Runnable() {
             @Override
             public void run() {
-                scanAndBind(decor);
+                try {
+                    scanAndBind(decor);
+                } catch (Throwable ignored) {
+                }
             }
         });
     }
 
     public void detach() {
         attached = false;
+        refreshPosted = false;
+        pendingStructuralScan = false;
+        mainHandler.removeCallbacks(coalescedRefreshRunnable);
         LiquidGlassConfig.removeListener(configListener);
-        Activity act = activityRef.get();
-        if (act != null && act.getWindow() != null) {
-            View decor = act.getWindow().getDecorView();
-            if (decor != null) {
-                ViewTreeObserver vto = decor.getViewTreeObserver();
-                if (vto.isAlive()) {
-                    if (layoutListener != null) vto.removeOnGlobalLayoutListener(layoutListener);
-                    if (preDrawListener != null) vto.removeOnPreDrawListener(preDrawListener);
+        try {
+            Activity act = activityRef.get();
+            if (act != null && act.getWindow() != null) {
+                View decor = act.getWindow().getDecorView();
+                if (decor != null) {
+                    ViewTreeObserver vto = decor.getViewTreeObserver();
+                    if (vto.isAlive()) {
+                        if (layoutListener != null) vto.removeOnGlobalLayoutListener(layoutListener);
+                        if (preDrawListener != null) vto.removeOnPreDrawListener(preDrawListener);
+                    }
                 }
             }
-        }
-        for (View v : boundViews.keySet()) {
-            if (v == null) continue;
-            Object d = v.getTag(TAG_GLASS_DRAWABLE);
-            if (d instanceof LiquidGlassBackdropDrawable) {
-                ((LiquidGlassBackdropDrawable) d).release();
+            List<View> snapshot = new ArrayList<>(boundViews.keySet());
+            for (View v : snapshot) {
+                if (v == null) continue;
+                Object d = v.getTag(TAG_GLASS_DRAWABLE);
+                if (d instanceof LiquidGlassBackdropDrawable) {
+                    ((LiquidGlassBackdropDrawable) d).release();
+                }
             }
+            boundViews.clear();
+        } catch (Throwable ignored) {
         }
-        boundViews.clear();
     }
 
     public ViewGroup getCurrentTabBar() {
@@ -172,41 +206,48 @@ public final class LiquidGlassSurfaceBinder {
     }
 
     private void bindView(View target, GlassSurface surface) {
-        if (surface == GlassSurface.NAV_BAR && target instanceof ViewGroup) {
-            ViewGroup tabBar = (ViewGroup) target;
-            currentTabBarRef = new WeakReference<>(tabBar);
-        }
-
-        boolean shouldGlass = LiquidGlassConfig.isMasterEnabled()
-                && LiquidGlassConfig.getSurfaceConfig(surface).enabled;
-
-        // For Floating Tab Bar, Instagram's native capsule Drawable (hooked by LiquidGlassRuntime.drawFloatingTabBarCapsule)
-        // draws the glass inside the InsetDrawable bounds, so do NOT replace the InsetDrawable wrapper on tab_bar.
-        if (surface == GlassSurface.NAV_BAR && isUsingFloatingCapsuleBackground(target)) {
-            boundViews.put(target, surface);
-            target.invalidate();
-            return;
-        }
-
-        Drawable existingGlass = (Drawable) target.getTag(TAG_GLASS_DRAWABLE);
-        if (shouldGlass) {
-            if (!(target.getBackground() instanceof LiquidGlassBackdropDrawable)) {
-                Drawable orig = target.getBackground();
-                if (target.getTag(TAG_ORIGINAL_BG) == null) {
-                    target.setTag(TAG_ORIGINAL_BG, orig != null ? orig : Boolean.FALSE);
+        if (target == null) return;
+        try {
+            if (surface == GlassSurface.NAV_BAR && target instanceof ViewGroup) {
+                ViewGroup tabBar = (ViewGroup) target;
+                // Prefer a visible tab_bar over a hidden ls_nav_bar
+                if (tabBar.getVisibility() == View.VISIBLE || currentTabBarRef.get() == null) {
+                    currentTabBarRef = new WeakReference<>(tabBar);
                 }
-                LiquidGlassBackdropDrawable glassDrawable = (existingGlass instanceof LiquidGlassBackdropDrawable)
-                        ? (LiquidGlassBackdropDrawable) existingGlass
-                        : new LiquidGlassBackdropDrawable(target, surface);
-                target.setTag(TAG_GLASS_DRAWABLE, glassDrawable);
-                target.setBackground(glassDrawable);
             }
-            makeOpaqueDirectChildrenTransparent(target, surface, true);
-            boundViews.put(target, surface);
-            target.invalidate();
-        } else {
-            restoreOriginalBackground(target);
-            makeOpaqueDirectChildrenTransparent(target, surface, false);
+
+            boolean shouldGlass = LiquidGlassConfig.isMasterEnabled()
+                    && LiquidGlassConfig.getSurfaceConfig(surface).enabled;
+
+            // For Floating Tab Bar, Instagram's native capsule Drawable (hooked by LiquidGlassRuntime.drawFloatingTabBarCapsule)
+            // draws the glass inside the InsetDrawable bounds, so do NOT replace the InsetDrawable wrapper on tab_bar.
+            if (surface == GlassSurface.NAV_BAR && isUsingFloatingCapsuleBackground(target)) {
+                boundViews.put(target, surface);
+                target.invalidate();
+                return;
+            }
+
+            Object existingGlassObj = target.getTag(TAG_GLASS_DRAWABLE);
+            if (shouldGlass) {
+                if (!(target.getBackground() instanceof LiquidGlassBackdropDrawable)) {
+                    Drawable orig = target.getBackground();
+                    if (target.getTag(TAG_ORIGINAL_BG) == null) {
+                        target.setTag(TAG_ORIGINAL_BG, orig != null ? orig : Boolean.FALSE);
+                    }
+                    LiquidGlassBackdropDrawable glassDrawable = (existingGlassObj instanceof LiquidGlassBackdropDrawable)
+                            ? (LiquidGlassBackdropDrawable) existingGlassObj
+                            : new LiquidGlassBackdropDrawable(target, surface);
+                    target.setTag(TAG_GLASS_DRAWABLE, glassDrawable);
+                    target.setBackground(glassDrawable);
+                }
+                makeOpaqueDirectChildrenTransparent(target, surface, true);
+                boundViews.put(target, surface);
+                target.invalidate();
+            } else {
+                restoreOriginalBackground(target);
+                makeOpaqueDirectChildrenTransparent(target, surface, false);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -262,9 +303,12 @@ public final class LiquidGlassSurfaceBinder {
             btn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    Activity act = activityRef.get();
-                    if (act != null && !act.isFinishing()) {
-                        LiquidGlassSettingsDialog.show(act);
+                    try {
+                        Activity act = activityRef.get();
+                        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                            LiquidGlassSettingsDialog.show(act);
+                        }
+                    } catch (Throwable ignored) {
                     }
                 }
             });
@@ -365,26 +409,33 @@ public final class LiquidGlassSurfaceBinder {
     }
 
     public void refreshAllBoundViews() {
-        Activity act = activityRef.get();
-        if (act == null || act.isFinishing()) return;
-        View decor = act.getWindow() != null ? act.getWindow().getDecorView() : null;
-        if (decor != null) {
-            scanAndBind(decor);
+        try {
+            Activity act = activityRef.get();
+            if (act == null || act.isFinishing() || act.isDestroyed()) return;
+            View decor = act.getWindow() != null ? act.getWindow().getDecorView() : null;
+            if (decor != null) {
+                scanAndBind(decor);
+            }
+            invalidateVisibleGlassViews();
+        } catch (Throwable ignored) {
         }
-        invalidateVisibleGlassViews();
     }
 
     private void invalidateVisibleGlassViews() {
-        Iterator<Map.Entry<View, GlassSurface>> it = boundViews.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<View, GlassSurface> entry = it.next();
-            View v = entry.getKey();
-            if (v == null || !v.isAttachedToWindow()) {
-                continue;
+        try {
+            if (boundViews.isEmpty()) return;
+            List<View> snapshot = new ArrayList<>(boundViews.keySet());
+            int n = snapshot.size();
+            for (int i = 0; i < n; i++) {
+                View v = snapshot.get(i);
+                if (v == null || !v.isAttachedToWindow()) {
+                    continue;
+                }
+                if (v.getVisibility() == View.VISIBLE && v.getWidth() > 0 && v.getHeight() > 0) {
+                    v.invalidate();
+                }
             }
-            if (v.getVisibility() == View.VISIBLE && v.getWidth() > 0 && v.getHeight() > 0) {
-                v.invalidate();
-            }
+        } catch (Throwable ignored) {
         }
     }
 

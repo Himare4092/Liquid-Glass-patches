@@ -106,9 +106,9 @@ public final class LiquidGlassShaderEngine {
             "        acc += c5 * half3(0.00, 0.02, 0.38);\n" +
             "        acc += c6 * half3(0.12, 0.00, 0.32);\n" +
             "        refracted = acc / half3(1.12, 1.00, 1.10);\n" +
-            "        // Delicate prismatic rim iridescence using continuous center angle (zero medial-axis jump)\n" +
+            "        // Delicate prismatic rim iridescence using continuous center angle (zero medial-axis jump, safe at 0,0)\n" +
             "        float prismRim = pow(edgeT, 3.6) * clamp(uChroma, 0.0, 2.0) * 0.085;\n" +
-            "        float angle = atan(normCenter.y, normCenter.x);\n" +
+            "        float angle = (dot(normCenter, normCenter) > 1e-6) ? atan(normCenter.y, normCenter.x) : 0.0;\n" +
             "        half3 rainbow = half3(\n" +
             "            0.5 + 0.5 * sin(angle * 2.0 + 0.0),\n" +
             "            0.5 + 0.5 * sin(angle * 2.0 + 2.094),\n" +
@@ -195,11 +195,14 @@ public final class LiquidGlassShaderEngine {
     }
 
     /**
-     * Builds the combined GPU RenderEffect (Blur -> AGSL Liquid Glass) on API 33+,
+     * Builds an immutable GPU RenderEffect (Blur -> AGSL Liquid Glass) on API 33+,
      * or Blur-only RenderEffect on API 31-32.
+     *
+     * Always allocates a fresh RuntimeShader when creating an AGSL effect so an in-flight
+     * RenderNode on RenderThread never races with setFloatUniform() mutations (critical on
+     * Android 15/16 Vulkan/Immortalis GPUs such as Galaxy Tab S11).
      */
     public static RenderEffect buildSurfaceRenderEffect(
-            RuntimeShader shader,
             SurfaceOpticsConfig cfg,
             float widthPx,
             float heightPx,
@@ -211,20 +214,35 @@ public final class LiquidGlassShaderEngine {
             float density,
             boolean isDark
     ) {
-        if (Build.VERSION.SDK_INT < 31 || widthPx <= 1f || heightPx <= 1f) {
+        if (Build.VERSION.SDK_INT < 31 || cfg == null) {
             return null;
         }
+        if (Float.isNaN(widthPx) || Float.isNaN(heightPx) || Float.isNaN(density)
+                || widthPx <= 2f || heightPx <= 2f || density <= 0.01f) {
+            return null;
+        }
+        float safeMargin = Float.isNaN(marginPx) ? 0f : Math.max(0f, marginPx);
         float blurPx = Math.max(0.0f, cfg.blurRadiusDp * density);
         RenderEffect blurEffect = null;
-        if (blurPx >= 0.75f) {
-            // Clamp blur radius to safe GPU limits
-            float safeBlur = Math.min(blurPx, 96.0f);
-            blurEffect = RenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP);
+        if (blurPx >= 0.75f && !Float.isNaN(blurPx) && !Float.isInfinite(blurPx)) {
+            // Cap blur radius to stay well within every mobile GPU's offscreen kernel budget
+            float safeBlur = Math.min(blurPx, 48.0f);
+            try {
+                blurEffect = RenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP);
+            } catch (Throwable ignored) {
+                blurEffect = null;
+            }
         }
 
-        if (Build.VERSION.SDK_INT >= 33 && shader != null) {
+        if (Build.VERSION.SDK_INT >= 33 && isAgslAvailable()) {
             try {
+                RuntimeShader shader = createSurfaceShader();
+                if (shader == null) {
+                    return blurEffect;
+                }
                 float dispPx = Math.min(cfg.refractionDispDp, SurfaceOpticsConfig.MAX_DISPLACEMENT_DP) * density;
+                if (Float.isNaN(dispPx) || Float.isInfinite(dispPx)) dispPx = 0f;
+
                 int tintArgb = cfg.getTintArgb(isDark);
                 float tr = Color.red(tintArgb) / 255.0f;
                 float tg = Color.green(tintArgb) / 255.0f;
@@ -232,8 +250,12 @@ public final class LiquidGlassShaderEngine {
                 float ta = Color.alpha(tintArgb) / 255.0f;
 
                 shader.setFloatUniform("uSize", widthPx, heightPx);
-                shader.setFloatUniform("uMargin", marginPx, marginPx);
-                shader.setFloatUniform("uRadii", rTopRight, rBottomRight, rTopLeft, rBottomLeft);
+                shader.setFloatUniform("uMargin", safeMargin, safeMargin);
+                shader.setFloatUniform("uRadii",
+                        Math.max(0f, rTopRight),
+                        Math.max(0f, rBottomRight),
+                        Math.max(0f, rTopLeft),
+                        Math.max(0f, rBottomLeft));
                 shader.setFloatUniform("uRefraction", cfg.refractionStrength);
                 shader.setFloatUniform("uDisplacement", dispPx);
                 shader.setFloatUniform("uSpecular", cfg.specularIntensity);
