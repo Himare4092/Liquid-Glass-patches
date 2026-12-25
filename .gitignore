@@ -1,0 +1,11 @@
+.gradle/
+build/
+**/build/
+.idea/
+*.iml
+local.properties
+node_modules/
+apk/
+*.apkm
+*.apk
+Liquid_Glass_Morphe_Patch_Guide.md
