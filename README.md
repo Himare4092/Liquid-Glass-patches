@@ -37,7 +37,7 @@ The built `.mpp` bundle is emitted to `patches/build/libs/patches-*.mpp`.
 
 ## ✅ Information regarding the Liquid Glass patch for X
 
-The Liquid Glass patch for X is available via another patch called [**Piko NewX Handy.**](https://github.com/Himare4092/piko-newx-handy).
+The Liquid Glass patch for X is available via another patch called [**Piko NewX Handy.**](https://github.com/Himare4092/piko-newx-handy)
 
 ## 📜 License
 
