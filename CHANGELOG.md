@@ -1,3 +1,14 @@
+## [1.0.0-dev.2](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.1...v1.0.0-dev.2) (2026-12-25)
+
+### ✨ New Features
+
+* **settings:** add Profile top-right Liquid Glass settings button and remove gesture triggers ([5a5b9d2](https://github.com/Himare4092/Liquid-Glass-patches/commit/5a5b9d22e4720248a457efd3bdfd738835a99d82))
+
+### 🐛 Bug Fixes
+
+* **nav-bar:** remove unused Magnifier Lens patch and overlay ([40aeffe](https://github.com/Himare4092/Liquid-Glass-patches/commit/40aeffe74236d93d098c670a1cb7a4b8b39adfdf))
+* **shader:** eliminate medial-axis refraction split line and end-cap pinch ([a7e4ba0](https://github.com/Himare4092/Liquid-Glass-patches/commit/a7e4ba0a02a4f9e94311efee3089d84be488c2fd))
+
 ## 1.0.0-dev.1 (2026-12-25)
 
 ### ✨ New Features
