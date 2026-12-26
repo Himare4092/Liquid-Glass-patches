@@ -1,3 +1,9 @@
+## [1.0.0-dev.6](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.5...v1.0.0-dev.6) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* **tablet:** lift 2-pane DM thread above forced bottom navigation bar and reset when keyboard opens ([4040962](https://github.com/Himare4092/Liquid-Glass-patches/commit/4040962a35925b96ba8a52c6ac0c781063071633))
+
 ## [1.0.0-dev.5](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.4...v1.0.0-dev.5) (2026-12-26)
 
 ### ✨ New Features
