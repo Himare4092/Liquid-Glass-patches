@@ -2,7 +2,7 @@
 
 ### 🐛 Bug Fixes
 
-* **shader:** replace folding rim offset with physical Snell circular-dome refraction matching X Liquid Glass ([614ce51](https://github.com/Himare4092/Liquid-Glass-patches/commit/614ce5132e7b10e481078260e9ed3847693f8fa0))
+* **Instagram:** replace folding rim offset with physical Snell circular-dome refraction matching X Liquid Glass ([614ce51](https://github.com/Himare4092/Liquid-Glass-patches/commit/614ce5132e7b10e481078260e9ed3847693f8fa0))
 
 ## [1.0.0-dev.3](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-25)
 
