@@ -102,14 +102,14 @@ public final class SurfaceOpticsConfig {
             case CHAT_COMPOSER:
             case REPLY_COMPOSER:
             case SEARCH_BAR:
-                cfg.lightAlpha = 0.24f;
-                cfg.darkAlpha = 0.30f;
-                cfg.blurRadiusDp = 18.0f;
-                cfg.refractionStrength = 1.10f;
-                cfg.refractionDispDp = 22.0f;
-                cfg.specularIntensity = 1.05f;
+                cfg.lightAlpha = 0.10f;
+                cfg.darkAlpha = 0.14f;
+                cfg.blurRadiusDp = 5.0f;
+                cfg.refractionStrength = 1.30f;
+                cfg.refractionDispDp = 30.0f;
+                cfg.specularIntensity = 1.00f;
                 cfg.fresnelIntensity = 0.90f;
-                cfg.chromaticAberration = 0.75f;
+                cfg.chromaticAberration = 0.95f;
                 cfg.fullSpectrumChroma = true;
                 break;
             case BOTTOM_SHEET:

@@ -64,9 +64,7 @@ public enum GlassSurface {
             26f,
             true,
             new String[]{
-                    "row_thread_composer_controls_container",
-                    "row_thread_composer_textarea_container",
-                    "row_thread_composer_bottom_container"
+                    "row_thread_composer_controls_container"
             }
     ),
     REPLY_COMPOSER(
