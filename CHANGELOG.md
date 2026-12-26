@@ -1,3 +1,9 @@
+## [1.0.0-dev.7](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.6...v1.0.0-dev.7) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* **dm:** extend message_list behind full composer pill and clear opaque composer wrappers for full Liquid Glass ([fe84828](https://github.com/Himare4092/Liquid-Glass-patches/commit/fe848280a242eae9561260b1b51d03c321320fc3))
+
 ## [1.0.0-dev.6](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.5...v1.0.0-dev.6) (2026-12-26)
 
 ### 🐛 Bug Fixes
