@@ -7,10 +7,12 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -20,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.LinearLayout;
 
 import java.lang.ref.WeakReference;
@@ -40,6 +43,8 @@ public final class LiquidGlassSurfaceBinder {
     private static final int TAG_CHILD_ORIG_BG = 0x534C4703;
     private static final int TAG_SETTINGS_BUTTON = 0x534C4705;
     private static final int TAG_ORIG_SIDE_MARGINS = 0x534C4706;
+    private static final int TAG_DM_ORIG_BOTTOM_MARGIN = 0x534C4707;
+    private static final int TAG_DM_APPLIED_LIFT = 0x534C4708;
 
     private final WeakReference<Activity> activityRef;
     private final WeakHashMap<View, GlassSurface> boundViews = new WeakHashMap<>();
@@ -50,6 +55,10 @@ public final class LiquidGlassSurfaceBinder {
     private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
     private ViewTreeObserver.OnPreDrawListener preDrawListener;
     private WeakReference<ViewGroup> currentTabBarRef = new WeakReference<>(null);
+    private WeakReference<View> liftedDmContainerRef = new WeakReference<>(null);
+    private final int[] tmpLocA = new int[2];
+    private final int[] tmpLocB = new int[2];
+    private final Rect tmpRect = new Rect();
 
     private long lastScanMs = 0L;
     private long lastInvalidateMs = 0L;
@@ -115,6 +124,8 @@ public final class LiquidGlassSurfaceBinder {
                         lastKnownDecorWidth = w;
                         applyBottomNavBarWidth(decor);
                     }
+                    // Keep tablet 2-pane DM composer cleanly above the bottom nav bar (and reset instantly on IME open)
+                    adjustDmThreadAboveBottomNavBar(decor);
                     long now = SystemClock.uptimeMillis();
                     if (now - lastScanMs >= 260L) {
                         lastScanMs = now;
@@ -213,6 +224,9 @@ public final class LiquidGlassSurfaceBinder {
         // Apply configured portrait/landscape width to bottom tab_bar when Force Bottom Navigation Bar is active
         applyBottomNavBarWidth(root);
 
+        // Lift tablet 2-pane DM thread / composer cleanly above the bottom navigation bar
+        adjustDmThreadAboveBottomNavBar(root);
+
         // Place dedicated Liquid Glass Settings icon button in Profile top-right action bar
         if (LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) {
             ensureProfileSettingsButton(root);
@@ -301,6 +315,184 @@ public final class LiquidGlassSurfaceBinder {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /**
+     * On tablets with Force Bottom Navigation Bar active, Instagram keeps the 2-pane DM thread
+     * open alongside the bottom tab_bar, causing the bottom tab_bar to overlap the DM message composer.
+     * This lifts the DM thread container cleanly above the floating capsule (and resets automatically
+     * whenever the soft keyboard opens or the tab_bar is hidden).
+     */
+    private void adjustDmThreadAboveBottomNavBar(View root) {
+        if (root == null) return;
+        try {
+            if (!LiquidGlassConfig.isForceBottomNavBarActive()) {
+                restoreLiftedDmContainer();
+                return;
+            }
+
+            Context ctx = root.getContext();
+            int tabBarId = GlassSurface.resolveId(ctx, "tab_bar");
+            if (tabBarId == 0) {
+                restoreLiftedDmContainer();
+                return;
+            }
+            View tabBar = root.findViewById(tabBarId);
+            if (tabBar == null
+                    || !tabBar.isAttachedToWindow()
+                    || tabBar.getVisibility() != View.VISIBLE
+                    || tabBar.getAlpha() <= 0.05f
+                    || tabBar.getHeight() <= 0) {
+                restoreLiftedDmContainer();
+                return;
+            }
+
+            // When the soft keyboard (IME) is open, let the DM composer sit flush above the keyboard
+            if (isSoftKeyboardVisible(root)) {
+                restoreLiftedDmContainer();
+                return;
+            }
+
+            // Locate visible DM message composer first; if no DM composer is on screen, nothing to lift
+            View composer = findFirstVisibleByIds(root, ctx,
+                    "row_thread_composer_controls_container",
+                    "row_thread_composer_bottom_container",
+                    "row_thread_composer_container");
+            if (composer == null) {
+                restoreLiftedDmContainer();
+                return;
+            }
+
+            // Prefer lifting the enclosing DM thread pane container so both message list and composer move together
+            View dmContainer = findFirstVisibleByIds(root, ctx,
+                    "thread_fragment_container",
+                    "direct_thread_content_below_action_bar",
+                    "row_thread_composer_container");
+            if (dmContainer == null) {
+                restoreLiftedDmContainer();
+                return;
+            }
+            ViewGroup.LayoutParams rawLp = dmContainer.getLayoutParams();
+            if (!(rawLp instanceof ViewGroup.MarginLayoutParams)) {
+                return;
+            }
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+
+            View prev = liftedDmContainerRef.get();
+            if (prev != null && prev != dmContainer) {
+                restoreDmContainer(prev);
+            }
+            liftedDmContainerRef = new WeakReference<>(dmContainer);
+
+            int origBottom;
+            Object origObj = dmContainer.getTag(TAG_DM_ORIG_BOTTOM_MARGIN);
+            if (origObj instanceof Integer) {
+                origBottom = (Integer) origObj;
+            } else {
+                origBottom = lp.bottomMargin;
+                dmContainer.setTag(TAG_DM_ORIG_BOTTOM_MARGIN, origBottom);
+            }
+
+            int appliedLift = Math.max(0, lp.bottomMargin - origBottom);
+
+            // Compute exact visual top of the floating nav bar capsule
+            tabBar.getLocationInWindow(tmpLocA);
+            int capsuleTopInset = 0;
+            Drawable tabBg = tabBar.getBackground();
+            if (tabBg instanceof InsetDrawable) {
+                tmpRect.setEmpty();
+                if (tabBg.getPadding(tmpRect) && tmpRect.top > 0) {
+                    capsuleTopInset = tmpRect.top;
+                }
+            }
+            float density = Math.max(1f, ctx.getResources().getDisplayMetrics().density);
+            int gapPx = Math.round(8f * density);
+            int targetComposerBottom = tmpLocA[1] + capsuleTopInset - gapPx;
+
+            // Compute un-lifted composer bottom in window coordinates (fixed-point stable, zero jitter)
+            composer.getLocationInWindow(tmpLocB);
+            int currentComposerBottom = tmpLocB[1] + composer.getHeight();
+            int unLiftedComposerBottom = currentComposerBottom + appliedLift;
+
+            int desiredLift = Math.max(0, unLiftedComposerBottom - targetComposerBottom);
+            // Sanity cap so an unexpected layout state can never push the DM pane off-screen
+            int maxLift = Math.max(tabBar.getHeight() + gapPx, Math.round(140f * density));
+            desiredLift = Math.min(desiredLift, maxLift);
+
+            int desiredMargin = origBottom + desiredLift;
+            if (Math.abs(lp.bottomMargin - desiredMargin) >= 2 || appliedLift != desiredLift) {
+                lp.bottomMargin = desiredMargin;
+                dmContainer.setTag(TAG_DM_APPLIED_LIFT, desiredLift);
+                dmContainer.setLayoutParams(lp);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void restoreLiftedDmContainer() {
+        View prev = liftedDmContainerRef.get();
+        if (prev != null) {
+            restoreDmContainer(prev);
+            liftedDmContainerRef = new WeakReference<>(null);
+        }
+    }
+
+    private static void restoreDmContainer(View container) {
+        if (container == null) return;
+        try {
+            Object origObj = container.getTag(TAG_DM_ORIG_BOTTOM_MARGIN);
+            if (!(origObj instanceof Integer)) return;
+            int origBottom = (Integer) origObj;
+            ViewGroup.LayoutParams rawLp = container.getLayoutParams();
+            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+                if (lp.bottomMargin != origBottom) {
+                    lp.bottomMargin = origBottom;
+                    container.setLayoutParams(lp);
+                }
+            }
+            container.setTag(TAG_DM_APPLIED_LIFT, 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static View findFirstVisibleByIds(View root, Context ctx, String... names) {
+        for (String name : names) {
+            int id = GlassSurface.resolveId(ctx, name);
+            if (id == 0) continue;
+            View v = root.findViewById(id);
+            if (v != null
+                    && v.isAttachedToWindow()
+                    && v.getVisibility() == View.VISIBLE
+                    && v.getWidth() > 0
+                    && v.getHeight() > 0) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private boolean isSoftKeyboardVisible(View root) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                WindowInsets insets = root.getRootWindowInsets();
+                if (insets != null) {
+                    return insets.isVisible(WindowInsets.Type.ime());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            tmpRect.setEmpty();
+            root.getWindowVisibleDisplayFrame(tmpRect);
+            int rootH = root.getHeight();
+            if (rootH > 0 && tmpRect.bottom > 0) {
+                float density = Math.max(1f, root.getContext().getResources().getDisplayMetrics().density);
+                return (rootH - tmpRect.bottom) > Math.round(150f * density);
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private void bindView(View target, GlassSurface surface) {
