@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - dev
+
+jobs:
+  release:
+    name: Release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Install semantic-release dependencies
+        run: npm install
+
+      - name: Release via semantic-release-bot
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MORPHE_SIGNING_KEY: ${{ secrets.MORPHE_SIGNING_KEY }}
+        run: npx semantic-release
+
+      - name: Attest build provenance
+        if: success()
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: 'Liquid Glass Patches'
+          subject-path: patches/build/libs/patches-*.mpp
