@@ -4,7 +4,7 @@
   "patches": [
     {
       "name": "Force Bottom Navigation Bar",
-      "description": "Keeps the bottom Liquid Glass navigation bar on tablets and large screens (>= 600dp) instead of switching to the left navigation rail.",
+      "description": "Keeps the bottom Liquid Glass navigation bar on tablets and large screens (>= 600dp) instead of switching to the left navigation rail, with independent portrait and landscape width settings.",
       "default": false,
       "category": null,
       "compatiblePackages": [
@@ -36,7 +36,26 @@
           ]
         }
       ],
-      "options": []
+      "options": [
+        {
+          "key": "portraitNavBarWidthPercent",
+          "title": "Portrait Bottom Nav Width (%)",
+          "description": "Default horizontal width percentage (35-100) of the bottom navigation bar in portrait orientation.",
+          "required": false,
+          "type": "kotlin.Int",
+          "default": 100,
+          "values": null
+        },
+        {
+          "key": "landscapeNavBarWidthPercent",
+          "title": "Landscape Bottom Nav Width (%)",
+          "description": "Default horizontal width percentage (35-100) of the bottom navigation bar in landscape orientation.",
+          "required": false,
+          "type": "kotlin.Int",
+          "default": 100,
+          "values": null
+        }
+      ]
     },
     {
       "name": "Liquid Glass",

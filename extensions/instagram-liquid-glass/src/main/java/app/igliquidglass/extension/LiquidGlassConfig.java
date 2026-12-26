@@ -22,6 +22,11 @@ public final class LiquidGlassConfig {
     public static boolean PATCH_SETTINGS_UI_INSTALLED = false;
     public static boolean PATCH_FORCE_BOTTOM_NAV_INSTALLED = false;
     public static float PATCH_DEFAULT_NAV_ALPHA = 0.08f;
+    public static int PATCH_DEFAULT_BOTTOM_NAV_WIDTH_PORTRAIT = 100;
+    public static int PATCH_DEFAULT_BOTTOM_NAV_WIDTH_LANDSCAPE = 100;
+
+    public static final int MIN_BOTTOM_NAV_WIDTH_PERCENT = 35;
+    public static final int MAX_BOTTOM_NAV_WIDTH_PERCENT = 100;
 
     private static volatile SharedPreferences prefs;
     private static volatile boolean initialized;
@@ -30,6 +35,8 @@ public final class LiquidGlassConfig {
     private static volatile boolean floatingTabBarEnabled = true;
     private static volatile boolean forceBottomNavEnabled = true;
     private static volatile boolean highQualityBackdrop = true;
+    private static volatile int bottomNavWidthPortrait = 100;
+    private static volatile int bottomNavWidthLandscape = 100;
 
     // Per-surface independent configurations (never overwritten by a single global style)
     private static final EnumMap<GlassSurface, SurfaceOpticsConfig> SURFACES =
@@ -64,6 +71,10 @@ public final class LiquidGlassConfig {
             floatingTabBarEnabled = prefs.getBoolean("floating_tab_bar", PATCH_FLOATING_TAB_BAR_DEFAULT);
             forceBottomNavEnabled = prefs.getBoolean("force_bottom_nav", PATCH_FORCE_BOTTOM_NAV_INSTALLED);
             highQualityBackdrop = prefs.getBoolean("high_quality_backdrop", true);
+            bottomNavWidthPortrait = clampWidthPercent(
+                    prefs.getInt("bottom_nav_width_portrait", PATCH_DEFAULT_BOTTOM_NAV_WIDTH_PORTRAIT));
+            bottomNavWidthLandscape = clampWidthPercent(
+                    prefs.getInt("bottom_nav_width_landscape", PATCH_DEFAULT_BOTTOM_NAV_WIDTH_LANDSCAPE));
 
             SURFACES.clear();
             for (GlassSurface s : GlassSurface.values()) {
@@ -154,7 +165,53 @@ public final class LiquidGlassConfig {
             } catch (Throwable ignored) {
             }
         }
+        notifyChanged(true);
+    }
+
+    public static int getBottomNavWidthPortrait() {
+        return clampWidthPercent(bottomNavWidthPortrait);
+    }
+
+    public static int getBottomNavWidthLandscape() {
+        return clampWidthPercent(bottomNavWidthLandscape);
+    }
+
+    public static int getBottomNavWidthPercent(boolean isLandscape) {
+        return isLandscape ? getBottomNavWidthLandscape() : getBottomNavWidthPortrait();
+    }
+
+    public static void setBottomNavWidthPortrait(int percent, boolean persist) {
+        int clamped = clampWidthPercent(percent);
+        bottomNavWidthPortrait = clamped;
+        if (persist) {
+            SharedPreferences p = prefs;
+            if (p != null) {
+                try {
+                    p.edit().putInt("bottom_nav_width_portrait", clamped).apply();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         notifyChanged(false);
+    }
+
+    public static void setBottomNavWidthLandscape(int percent, boolean persist) {
+        int clamped = clampWidthPercent(percent);
+        bottomNavWidthLandscape = clamped;
+        if (persist) {
+            SharedPreferences p = prefs;
+            if (p != null) {
+                try {
+                    p.edit().putInt("bottom_nav_width_landscape", clamped).apply();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        notifyChanged(false);
+    }
+
+    private static int clampWidthPercent(int percent) {
+        return Math.max(MIN_BOTTOM_NAV_WIDTH_PERCENT, Math.min(MAX_BOTTOM_NAV_WIDTH_PERCENT, percent));
     }
 
     public static boolean isHighQualityBackdrop() {
@@ -264,6 +321,8 @@ public final class LiquidGlassConfig {
             floatingTabBarEnabled = PATCH_FLOATING_TAB_BAR_DEFAULT;
             forceBottomNavEnabled = PATCH_FORCE_BOTTOM_NAV_INSTALLED;
             highQualityBackdrop = true;
+            bottomNavWidthPortrait = clampWidthPercent(PATCH_DEFAULT_BOTTOM_NAV_WIDTH_PORTRAIT);
+            bottomNavWidthLandscape = clampWidthPercent(PATCH_DEFAULT_BOTTOM_NAV_WIDTH_LANDSCAPE);
 
             SharedPreferences p = prefs;
             SharedPreferences.Editor ed = p != null ? p.edit().clear() : null;
@@ -281,6 +340,8 @@ public final class LiquidGlassConfig {
                     ed.putBoolean("floating_tab_bar", floatingTabBarEnabled);
                     ed.putBoolean("force_bottom_nav", forceBottomNavEnabled);
                     ed.putBoolean("high_quality_backdrop", highQualityBackdrop);
+                    ed.putInt("bottom_nav_width_portrait", bottomNavWidthPortrait);
+                    ed.putInt("bottom_nav_width_landscape", bottomNavWidthLandscape);
                     ed.apply();
                 } catch (Throwable ignored) {
                 }

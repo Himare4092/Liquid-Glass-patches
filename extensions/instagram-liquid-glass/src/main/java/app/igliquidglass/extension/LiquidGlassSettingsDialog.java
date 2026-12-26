@@ -548,17 +548,78 @@ public final class LiquidGlassSettingsDialog {
                 });
 
         if (LiquidGlassConfig.PATCH_FORCE_BOTTOM_NAV_INSTALLED) {
+            boolean forceActive = LiquidGlassConfig.isForceBottomNavBarActive();
             addSwitchRow(ctx, card, "タブレット常時下部ナビバー (再起動反映)",
-                    LiquidGlassConfig.isForceBottomNavBarActive(), textPrimary, accentColor, density, isDark,
+                    forceActive, textPrimary, accentColor, density, isDark,
                     new ToggleListener() {
                         @Override
                         public void onToggled(boolean isChecked) {
                             try {
                                 LiquidGlassConfig.setForceBottomNavEnabled(isChecked);
+                                scheduleRerender.run();
                             } catch (Throwable ignored) {
                             }
                         }
                     });
+
+            if (forceActive) {
+                boolean isLandscape = (ctx.getResources().getConfiguration().orientation
+                        == Configuration.ORIENTATION_LANDSCAPE);
+                String portraitLabel = isLandscape
+                        ? "下部ナビバー横幅 (縦画面)"
+                        : "下部ナビバー横幅 (縦画面・現在)";
+                String landscapeLabel = isLandscape
+                        ? "下部ナビバー横幅 (横画面・現在)"
+                        : "下部ナビバー横幅 (横画面)";
+
+                addSliderRow(
+                        ctx,
+                        card,
+                        portraitLabel,
+                        LiquidGlassConfig.getBottomNavWidthPortrait(),
+                        LiquidGlassConfig.MIN_BOTTOM_NAV_WIDTH_PERCENT,
+                        LiquidGlassConfig.MAX_BOTTOM_NAV_WIDTH_PERCENT,
+                        "%",
+                        textPrimary,
+                        textSecondary,
+                        accentColor,
+                        density,
+                        isDark,
+                        new IntSliderListener() {
+                            @Override
+                            public void onChanged(int value, boolean isFinal) {
+                                try {
+                                    LiquidGlassConfig.setBottomNavWidthPortrait(value, isFinal);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                );
+
+                addSliderRow(
+                        ctx,
+                        card,
+                        landscapeLabel,
+                        LiquidGlassConfig.getBottomNavWidthLandscape(),
+                        LiquidGlassConfig.MIN_BOTTOM_NAV_WIDTH_PERCENT,
+                        LiquidGlassConfig.MAX_BOTTOM_NAV_WIDTH_PERCENT,
+                        "%",
+                        textPrimary,
+                        textSecondary,
+                        accentColor,
+                        density,
+                        isDark,
+                        new IntSliderListener() {
+                            @Override
+                            public void onChanged(int value, boolean isFinal) {
+                                try {
+                                    LiquidGlassConfig.setBottomNavWidthLandscape(value, isFinal);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                );
+            }
         }
 
         TextView resetBtn = makePillButton(ctx, "すべてのサーフェス設定を初期化", 0x26E53935, 0xFFE53935, density);

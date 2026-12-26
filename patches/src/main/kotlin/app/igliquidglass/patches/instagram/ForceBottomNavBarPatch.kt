@@ -3,6 +3,7 @@ package app.igliquidglass.patches.instagram
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.intOption
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.smali.ExternalLabel
@@ -13,18 +14,38 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 @Suppress("unused")
 val forceBottomNavBarPatch = patch(
     name = "Force Bottom Navigation Bar",
-    description = "Keeps the bottom Liquid Glass navigation bar on tablets and large screens (>= 600dp) instead of switching to the left navigation rail.",
+    description = "Keeps the bottom Liquid Glass navigation bar on tablets and large screens (>= 600dp) instead of switching to the left navigation rail, with independent portrait and landscape width settings.",
     default = false,
 ) {
     compatibleWith(Constants.COMPATIBILITY_INSTAGRAM)
     dependsOn(sharedExtensionPatch)
 
+    val portraitNavBarWidthPercent by intOption(
+        key = "portraitNavBarWidthPercent",
+        default = 100,
+        title = "Portrait Bottom Nav Width (%)",
+        description = "Default horizontal width percentage (35-100) of the bottom navigation bar in portrait orientation.",
+    )
+
+    val landscapeNavBarWidthPercent by intOption(
+        key = "landscapeNavBarWidthPercent",
+        default = 100,
+        title = "Landscape Bottom Nav Width (%)",
+        description = "Default horizontal width percentage (35-100) of the bottom navigation bar in landscape orientation.",
+    )
+
     execute {
+        val portraitWidth = (portraitNavBarWidthPercent ?: 100).coerceIn(35, 100)
+        val landscapeWidth = (landscapeNavBarWidthPercent ?: 100).coerceIn(35, 100)
         appendConfigStaticInit(
             LiquidGlassConfigClinitFingerprint.method,
             """
                 const/4 v0, 0x1
                 sput-boolean v0, ${Constants.CONFIG_CLASS}->PATCH_FORCE_BOTTOM_NAV_INSTALLED:Z
+                const/16 v0, 0x${Integer.toHexString(portraitWidth)}
+                sput v0, ${Constants.CONFIG_CLASS}->PATCH_DEFAULT_BOTTOM_NAV_WIDTH_PORTRAIT:I
+                const/16 v0, 0x${Integer.toHexString(landscapeWidth)}
+                sput v0, ${Constants.CONFIG_CLASS}->PATCH_DEFAULT_BOTTOM_NAV_WIDTH_LANDSCAPE:I
             """,
         )
 

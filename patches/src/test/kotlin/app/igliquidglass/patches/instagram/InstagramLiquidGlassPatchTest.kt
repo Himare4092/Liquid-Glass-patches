@@ -121,6 +121,8 @@ class InstagramLiquidGlassPatchTest {
                     "PATCH_DEFAULT_NAV_ALPHA:F",
                     "PATCH_SETTINGS_UI_INSTALLED:Z",
                     "PATCH_FORCE_BOTTOM_NAV_INSTALLED:Z",
+                    "PATCH_DEFAULT_BOTTOM_NAV_WIDTH_PORTRAIT:I",
+                    "PATCH_DEFAULT_BOTTOM_NAV_WIDTH_LANDSCAPE:I",
                 )) {
                     assertTrue(
                         clinitRefs.any { it.contains(field) },

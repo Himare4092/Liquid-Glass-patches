@@ -39,6 +39,7 @@ public final class LiquidGlassSurfaceBinder {
     private static final int TAG_GLASS_DRAWABLE = 0x534C4702;
     private static final int TAG_CHILD_ORIG_BG = 0x534C4703;
     private static final int TAG_SETTINGS_BUTTON = 0x534C4705;
+    private static final int TAG_ORIG_SIDE_MARGINS = 0x534C4706;
 
     private final WeakReference<Activity> activityRef;
     private final WeakHashMap<View, GlassSurface> boundViews = new WeakHashMap<>();
@@ -52,6 +53,7 @@ public final class LiquidGlassSurfaceBinder {
 
     private long lastScanMs = 0L;
     private long lastInvalidateMs = 0L;
+    private int lastKnownDecorWidth = -1;
     private boolean attached = false;
     private volatile boolean refreshPosted = false;
     private volatile boolean pendingStructuralScan = false;
@@ -68,6 +70,10 @@ public final class LiquidGlassSurfaceBinder {
                     if (doScan) {
                         refreshAllBoundViews();
                     } else {
+                        Activity act = activityRef.get();
+                        if (act != null && !act.isFinishing() && !act.isDestroyed() && act.getWindow() != null) {
+                            applyBottomNavBarWidth(act.getWindow().getDecorView());
+                        }
                         invalidateVisibleGlassViews();
                     }
                 } catch (Throwable ignored) {
@@ -104,6 +110,11 @@ public final class LiquidGlassSurfaceBinder {
             @Override
             public void onGlobalLayout() {
                 try {
+                    int w = decor.getWidth();
+                    if (w > 0 && w != lastKnownDecorWidth) {
+                        lastKnownDecorWidth = w;
+                        applyBottomNavBarWidth(decor);
+                    }
                     long now = SystemClock.uptimeMillis();
                     if (now - lastScanMs >= 260L) {
                         lastScanMs = now;
@@ -199,9 +210,96 @@ public final class LiquidGlassSurfaceBinder {
         // Soften opaque scrims / shadows that block Liquid Glass transparency around the tab bar
         adjustTabBarAuxiliaryViews(root);
 
+        // Apply configured portrait/landscape width to bottom tab_bar when Force Bottom Navigation Bar is active
+        applyBottomNavBarWidth(root);
+
         // Place dedicated Liquid Glass Settings icon button in Profile top-right action bar
         if (LiquidGlassConfig.PATCH_SETTINGS_UI_INSTALLED) {
             ensureProfileSettingsButton(root);
+        }
+    }
+
+    /**
+     * Centers and resizes Instagram's bottom tab_bar horizontally using symmetric side margins
+     * according to separate Portrait / Landscape width percentages when Force Bottom Navigation Bar is active.
+     */
+    private void applyBottomNavBarWidth(View root) {
+        if (root == null) return;
+        try {
+            Context ctx = root.getContext();
+            int tabBarId = GlassSurface.resolveId(ctx, "tab_bar");
+            if (tabBarId == 0) return;
+
+            View tabBar = root.findViewById(tabBarId);
+            if (tabBar == null) return;
+            ViewGroup.LayoutParams rawLp = tabBar.getLayoutParams();
+            if (!(rawLp instanceof ViewGroup.MarginLayoutParams)) return;
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+
+            Object savedObj = tabBar.getTag(TAG_ORIG_SIDE_MARGINS);
+            int[] origMargins;
+            if (savedObj instanceof int[] && ((int[]) savedObj).length == 2) {
+                origMargins = (int[]) savedObj;
+            } else {
+                origMargins = new int[]{lp.leftMargin, lp.rightMargin};
+                tabBar.setTag(TAG_ORIG_SIDE_MARGINS, origMargins);
+            }
+
+            if (!LiquidGlassConfig.isForceBottomNavBarActive()) {
+                if (lp.leftMargin != origMargins[0] || lp.rightMargin != origMargins[1]) {
+                    lp.leftMargin = origMargins[0];
+                    lp.rightMargin = origMargins[1];
+                    lp.setMarginStart(origMargins[0]);
+                    lp.setMarginEnd(origMargins[1]);
+                    tabBar.setLayoutParams(lp);
+                    tabBar.invalidate();
+                }
+                return;
+            }
+
+            int parentWidth = 0;
+            if (tabBar.getParent() instanceof View) {
+                parentWidth = ((View) tabBar.getParent()).getWidth();
+            }
+            if (parentWidth <= 0) {
+                parentWidth = root.getWidth();
+            }
+            if (parentWidth <= 0) {
+                parentWidth = ctx.getResources().getDisplayMetrics().widthPixels;
+            }
+            if (parentWidth <= 0) return;
+
+            boolean isLandscape = (ctx.getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE);
+            int pct = LiquidGlassConfig.getBottomNavWidthPercent(isLandscape);
+
+            int targetLeft;
+            int targetRight;
+            if (pct >= 100) {
+                targetLeft = origMargins[0];
+                targetRight = origMargins[1];
+            } else {
+                float density = Math.max(1f, ctx.getResources().getDisplayMetrics().density);
+                int minUsablePx = Math.min(parentWidth, Math.round(240f * density));
+                int desiredPx = Math.round(parentWidth * (pct / 100.0f));
+                int clampedPx = Math.max(minUsablePx, Math.min(parentWidth, desiredPx));
+                int sideMargin = Math.max(0, (parentWidth - clampedPx) / 2);
+                targetLeft = sideMargin;
+                targetRight = sideMargin;
+            }
+
+            if (lp.leftMargin != targetLeft
+                    || lp.rightMargin != targetRight
+                    || lp.getMarginStart() != targetLeft
+                    || lp.getMarginEnd() != targetRight) {
+                lp.leftMargin = targetLeft;
+                lp.rightMargin = targetRight;
+                lp.setMarginStart(targetLeft);
+                lp.setMarginEnd(targetRight);
+                tabBar.setLayoutParams(lp);
+                tabBar.invalidate();
+            }
+        } catch (Throwable ignored) {
         }
     }
 
