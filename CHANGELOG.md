@@ -1,3 +1,9 @@
+## [1.0.0-dev.8](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.7...v1.0.0-dev.8) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* **dm:** target row_thread_composer_textarea_container for Liquid Glass and disable message_list bottom fading edge ([ce459ad](https://github.com/Himare4092/Liquid-Glass-patches/commit/ce459ad93044a9023af36eabf261337c57a9d20e))
+
 ## [1.0.0-dev.7](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.6...v1.0.0-dev.7) (2026-12-26)
 
 ### 🐛 Bug Fixes
