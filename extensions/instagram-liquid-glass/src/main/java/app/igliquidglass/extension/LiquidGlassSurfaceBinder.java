@@ -24,8 +24,10 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
@@ -50,6 +52,8 @@ public final class LiquidGlassSurfaceBinder {
     private static final int TAG_DM_LIST_ORIG_CLIP_TO_PADDING = 0x534C470B;
     private static final int TAG_DM_WRAPPER_ORIG_BG = 0x534C470C;
     private static final int TAG_DM_SCRIM_ORIG_ALPHA = 0x534C470D;
+    private static final int TAG_DM_LIST_ORIG_CONSTRAINT = 0x534C470E;
+    private static final int TAG_DM_LIST_ORIG_REL_ABOVE = 0x534C470F;
 
     private final WeakReference<Activity> activityRef;
     private final WeakHashMap<View, GlassSurface> boundViews = new WeakHashMap<>();
@@ -507,10 +511,12 @@ public final class LiquidGlassSurfaceBinder {
 
     /**
      * Prevents the lower half of the DM message composer from appearing solid black by:
-     * 1. Disabling clipToPadding on message_list & its containers so messages scroll behind the full pill height.
-     * 2. Extending message_list / message_list_refresh_container down behind the full composer height
-     *    while compensating message_list's paddingBottom so the newest message still rests cleanly above the pill.
-     * 3. Clearing solid opaque backgrounds / scrims on immediate composer wrapper containers.
+     * 1. Finding the exact lowest common ancestor (commonParent) of the message list and composer.
+     * 2. Releasing any ConstraintLayout bottomToTop / RelativeLayout ABOVE / bottomMargin constraints
+     *    along the message list branch so the list extends behind the FULL height of the composer pill.
+     * 3. Disabling clipToPadding / clipChildren / vertical fading edge on the message list and
+     *    compensating paddingBottom so the newest message still rests cleanly above the composer.
+     * 4. Clearing opaque backgrounds & scrim overlays along the entire composer branch up to commonParent.
      */
     private void adjustDmComposerBackdrop(View root) {
         if (root == null) return;
@@ -525,18 +531,54 @@ public final class LiquidGlassSurfaceBinder {
                     "row_thread_composer_bottom_container");
             if (composer == null) return;
 
-            int threadContentId = GlassSurface.resolveId(ctx, "direct_thread_content_below_action_bar");
-            int threadFragId = GlassSurface.resolveId(ctx, "thread_fragment_container");
-            int mainId = GlassSurface.resolveId(ctx, "layout_container_main");
+            View msgList = findFirstVisibleByIds(root, ctx,
+                    "message_list",
+                    "direct_thread_lazy_column_host",
+                    "message_list_refresh_container");
+            if (msgList == null) return;
 
-            // 1. Clear or restore opaque backgrounds on immediate composer wrappers (e.g. row_thread_composer_container)
-            android.view.ViewParent p = composer.getParent();
-            for (int depth = 0; depth < 3 && p instanceof ViewGroup; depth++) {
-                ViewGroup vg = (ViewGroup) p;
-                int id = vg.getId();
-                if (id != View.NO_ID && (id == threadContentId || id == threadFragId || id == mainId)) {
-                    break;
+            // Build ancestor chains to find the exact lowest common ancestor of msgList and composer
+            List<View> listAncestors = new ArrayList<>(12);
+            View cursor = msgList;
+            while (cursor != null) {
+                listAncestors.add(cursor);
+                if (cursor == root) break;
+                android.view.ViewParent parent = cursor.getParent();
+                cursor = (parent instanceof View) ? (View) parent : null;
+            }
+
+            List<View> composerChain = new ArrayList<>(12);
+            ViewGroup commonParent = null;
+            int listCommonIdx = -1;
+            cursor = composer;
+            while (cursor != null) {
+                composerChain.add(cursor);
+                if (cursor instanceof ViewGroup) {
+                    int idx = listAncestors.indexOf(cursor);
+                    if (idx > 0) {
+                        commonParent = (ViewGroup) cursor;
+                        listCommonIdx = idx;
+                        break;
+                    }
                 }
+                if (cursor == root) break;
+                android.view.ViewParent parent = cursor.getParent();
+                cursor = (parent instanceof View) ? (View) parent : null;
+            }
+            if (commonParent == null || listCommonIdx <= 0 || composerChain.size() < 2) {
+                return;
+            }
+
+            List<View> listChain = listAncestors.subList(0, listCommonIdx); // [msgList .. listBranchRoot]
+            View listBranchRoot = listChain.get(listChain.size() - 1);
+            View composerBranchRoot = composerChain.get(composerChain.size() - 2);
+
+            // 1. Clear or restore opaque backgrounds & scrims on every wrapper strictly between composer and commonParent
+            for (int i = 1; i < composerChain.size() - 1; i++) {
+                View wrapper = composerChain.get(i);
+                View nextDown = composerChain.get(i - 1);
+                if (!(wrapper instanceof ViewGroup)) continue;
+                ViewGroup vg = (ViewGroup) wrapper;
                 if (composerGlassOn) {
                     vg.setClipChildren(false);
                     vg.setClipToPadding(false);
@@ -547,99 +589,98 @@ public final class LiquidGlassSurfaceBinder {
                         }
                         vg.setBackgroundColor(Color.TRANSPARENT);
                     }
-                    // Soften any pure non-interactive scrim/background sibling views inside the composer wrapper
-                    int count = Math.min(vg.getChildCount(), 8);
-                    for (int i = 0; i < count; i++) {
-                        View child = vg.getChildAt(i);
-                        if (child == null || child == composer || child instanceof ViewGroup) continue;
-                        if (child.isClickable() || child instanceof android.widget.TextView
-                                || child instanceof android.widget.ImageView) {
-                            continue;
-                        }
-                        if (child.getBackground() != null && child.getAlpha() > 0.01f) {
-                            if (child.getTag(TAG_DM_SCRIM_ORIG_ALPHA) == null) {
-                                child.setTag(TAG_DM_SCRIM_ORIG_ALPHA, child.getAlpha());
-                            }
-                            child.setAlpha(0f);
-                        }
+                    // Hide non-interactive background/scrim siblings drawn BEFORE nextDown
+                    int count = vg.getChildCount();
+                    for (int c = 0; c < count; c++) {
+                        View sibling = vg.getChildAt(c);
+                        if (sibling == nextDown) break;
+                        hideIfScrimOverlay(sibling, composer);
                     }
                 } else {
-                    Object savedBg = vg.getTag(TAG_DM_WRAPPER_ORIG_BG);
-                    if (savedBg instanceof Drawable) {
-                        vg.setBackground((Drawable) savedBg);
-                        vg.setTag(TAG_DM_WRAPPER_ORIG_BG, null);
-                    }
-                    int count = Math.min(vg.getChildCount(), 8);
-                    for (int i = 0; i < count; i++) {
-                        View child = vg.getChildAt(i);
-                        if (child == null) continue;
-                        Object savedAlpha = child.getTag(TAG_DM_SCRIM_ORIG_ALPHA);
-                        if (savedAlpha instanceof Float) {
-                            child.setAlpha((Float) savedAlpha);
-                            child.setTag(TAG_DM_SCRIM_ORIG_ALPHA, null);
-                        }
-                    }
+                    restoreWrapperAndScrims(vg);
                 }
-                p = vg.getParent();
             }
 
-            // 2. Extend message_list (RecyclerView) & its refresh container down behind the entire composer pill
-            int msgListId = GlassSurface.resolveId(ctx, "message_list");
-            int refreshId = GlassSurface.resolveId(ctx, "message_list_refresh_container");
-            View msgList = (msgListId != 0) ? root.findViewById(msgListId) : null;
-            View refreshContainer = (refreshId != 0) ? root.findViewById(refreshId) : null;
-            View listTarget = (refreshContainer != null
-                    && refreshContainer.isAttachedToWindow()
-                    && refreshContainer.getVisibility() == View.VISIBLE
-                    && refreshContainer.getHeight() > 0)
-                    ? refreshContainer
-                    : msgList;
-
-            if (listTarget == null || !listTarget.isAttachedToWindow() || listTarget.getHeight() <= 0) {
-                return;
-            }
-
-            if (msgList instanceof ViewGroup) {
-                ViewGroup mlVg = (ViewGroup) msgList;
-                if (composerGlassOn) {
-                    if (mlVg.getTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING) == null) {
-                        mlVg.setTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING, mlVg.getClipToPadding());
-                    }
-                    if (mlVg.getClipToPadding()) {
-                        mlVg.setClipToPadding(false);
-                    }
-                    mlVg.setClipChildren(false);
-                    mlVg.setVerticalFadingEdgeEnabled(false);
-                } else {
-                    Object savedClip = mlVg.getTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING);
-                    if (savedClip instanceof Boolean) {
-                        mlVg.setClipToPadding((Boolean) savedClip);
-                        mlVg.setTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING, null);
+            // Also hide any pure non-interactive scrim sibling in commonParent drawn between listBranchRoot and composerBranchRoot
+            int listIdxInParent = commonParent.indexOfChild(listBranchRoot);
+            int compIdxInParent = commonParent.indexOfChild(composerBranchRoot);
+            if (listIdxInParent >= 0 && compIdxInParent > listIdxInParent + 1) {
+                for (int c = listIdxInParent + 1; c < compIdxInParent; c++) {
+                    View between = commonParent.getChildAt(c);
+                    if (composerGlassOn) {
+                        hideIfScrimOverlay(between, composer);
+                    } else {
+                        restoreScrimAlpha(between);
                     }
                 }
             }
-            if (refreshContainer instanceof ViewGroup && composerGlassOn) {
-                ((ViewGroup) refreshContainer).setClipToPadding(false);
-                ((ViewGroup) refreshContainer).setClipChildren(false);
-            }
 
-            ViewGroup.LayoutParams rawLp = listTarget.getLayoutParams();
-            if (!(rawLp instanceof ViewGroup.MarginLayoutParams)) {
-                return;
-            }
-            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
-
-            int origBottomMargin;
-            Object origMarginObj = listTarget.getTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN);
-            if (origMarginObj instanceof Integer) {
-                origBottomMargin = (Integer) origMarginObj;
+            // 2. Disable clipping along the message list branch & commonParent
+            if (composerGlassOn) {
+                commonParent.setClipChildren(false);
+                commonParent.setClipToPadding(false);
+                for (int i = 0; i < listChain.size(); i++) {
+                    View v = listChain.get(i);
+                    if (v instanceof ViewGroup) {
+                        ViewGroup vg = (ViewGroup) v;
+                        if (vg.getTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING) == null) {
+                            vg.setTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING, vg.getClipToPadding());
+                        }
+                        if (vg.getClipToPadding()) {
+                            vg.setClipToPadding(false);
+                        }
+                        vg.setClipChildren(false);
+                    }
+                }
+                msgList.setVerticalFadingEdgeEnabled(false);
             } else {
-                origBottomMargin = lp.bottomMargin;
-                listTarget.setTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN, origBottomMargin);
+                for (int i = 0; i < listChain.size(); i++) {
+                    View v = listChain.get(i);
+                    if (v instanceof ViewGroup) {
+                        ViewGroup vg = (ViewGroup) v;
+                        Object savedClip = vg.getTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING);
+                        if (savedClip instanceof Boolean) {
+                            vg.setClipToPadding((Boolean) savedClip);
+                            vg.setTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING, null);
+                        }
+                    }
+                    restoreListLayoutConstraints(v);
+                }
+                Object origPadObj = msgList.getTag(TAG_DM_LIST_ORIG_PADDING_BOTTOM);
+                if (origPadObj instanceof Integer) {
+                    int origPad = (Integer) origPadObj;
+                    if (msgList.getPaddingBottom() != origPad) {
+                        msgList.setPadding(
+                                msgList.getPaddingLeft(),
+                                msgList.getPaddingTop(),
+                                msgList.getPaddingRight(),
+                                origPad
+                        );
+                    }
+                }
+                return;
             }
 
-            int origPadBottom = 0;
-            if (msgList != null) {
+            // 3. Extend any view along listChain whose bottom stops above composerBottom + 8dp
+            float density = Math.max(1f, ctx.getResources().getDisplayMetrics().density);
+            int extraBlurBuffer = Math.round(8f * density);
+            composer.getLocationInWindow(tmpLocA);
+            int composerTop = tmpLocA[1];
+            int composerBottom = composerTop + composer.getHeight();
+            int desiredListBottom = composerBottom + extraBlurBuffer;
+
+            boolean extendedAny = false;
+            for (int i = listChain.size() - 1; i >= 0; i--) {
+                View v = listChain.get(i);
+                if (extendViewBottomToReach(v, desiredListBottom, composer.getHeight(), density)) {
+                    extendedAny = true;
+                }
+            }
+
+            // 4. Compensate RecyclerView paddingBottom so newest messages still rest cleanly above composerTop
+            int msgListId = GlassSurface.resolveId(ctx, "message_list");
+            if (msgList.getId() == msgListId) {
+                int origPadBottom;
                 Object origPadObj = msgList.getTag(TAG_DM_LIST_ORIG_PADDING_BOTTOM);
                 if (origPadObj instanceof Integer) {
                     origPadBottom = (Integer) origPadObj;
@@ -647,56 +688,277 @@ public final class LiquidGlassSurfaceBinder {
                     origPadBottom = msgList.getPaddingBottom();
                     msgList.setTag(TAG_DM_LIST_ORIG_PADDING_BOTTOM, origPadBottom);
                 }
+
+                msgList.getLocationInWindow(tmpLocB);
+                int msgListBottom = tmpLocB[1] + msgList.getHeight();
+                if (msgListBottom > composerTop) {
+                    int desiredPadBottom = Math.max(
+                            origPadBottom,
+                            (msgListBottom - composerTop) + Math.round(8f * density)
+                    );
+                    int maxPad = origPadBottom + composer.getHeight() + Math.round(48f * density);
+                    desiredPadBottom = Math.min(desiredPadBottom, maxPad);
+                    if (Math.abs(msgList.getPaddingBottom() - desiredPadBottom) >= 2) {
+                        msgList.setPadding(
+                                msgList.getPaddingLeft(),
+                                msgList.getPaddingTop(),
+                                msgList.getPaddingRight(),
+                                desiredPadBottom
+                        );
+                    }
+                }
             }
 
-            if (!composerGlassOn) {
-                if (lp.bottomMargin != origBottomMargin) {
-                    lp.bottomMargin = origBottomMargin;
-                    listTarget.setLayoutParams(lp);
+            if (extendedAny) {
+                composer.invalidate();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean extendViewBottomToReach(View v, int desiredBottom, int composerHeight, float density) {
+        if (v == null || !v.isAttachedToWindow() || v.getHeight() <= 0) return false;
+        ViewGroup.LayoutParams rawLp = v.getLayoutParams();
+        if (!(rawLp instanceof ViewGroup.MarginLayoutParams)) return false;
+        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+
+        v.getLocationInWindow(tmpLocB);
+        int vTop = tmpLocB[1];
+        int currentBottom = vTop + v.getHeight();
+
+        // Case A: Parent is ConstraintLayout (LayoutParams class & fields may be R8-obfuscated, e.g. LX/01sH).
+        // Detect parent class name ("ConstraintLayout" is preserved for XML inflation) and dynamically clear
+        // any int constraint field referencing a sibling/barrier at or below v's lower half, then size height directly.
+        android.view.ViewParent parent = v.getParent();
+        if (parent instanceof ViewGroup && parent.getClass().getName().contains("ConstraintLayout")) {
+            ViewGroup clParent = (ViewGroup) parent;
+            int parentBottom = vTop + clParent.getHeight() - v.getTop();
+            int clampedDesiredBottom = Math.min(desiredBottom, parentBottom);
+            int targetHeight = Math.max(Math.round(64f * density), clampedDesiredBottom - vTop);
+
+            Object existingSaved = v.getTag(TAG_DM_LIST_ORIG_CONSTRAINT);
+            if (existingSaved instanceof SavedConstraintState) {
+                // Already released from bottom sibling/barrier constraint: keep height synced with rotation/IME
+                if (Math.abs(lp.height - targetHeight) >= 2) {
+                    lp.height = targetHeight;
+                    lp.bottomMargin = 0;
+                    v.setLayoutParams(rawLp);
+                    return true;
                 }
-                if (msgList != null && msgList.getPaddingBottom() != origPadBottom) {
-                    msgList.setPadding(
-                            msgList.getPaddingLeft(),
-                            msgList.getPaddingTop(),
-                            msgList.getPaddingRight(),
-                            origPadBottom
-                    );
+                return false;
+            }
+
+            if (currentBottom >= clampedDesiredBottom - 2) {
+                return false;
+            }
+
+            // Collect IDs of siblings located in the lower half / below v (e.g. composer container, barrier, guideline)
+            List<Integer> lowerSiblingIds = new ArrayList<>(6);
+            int childCount = clParent.getChildCount();
+            int midY = vTop + v.getHeight() / 2;
+            for (int c = 0; c < childCount; c++) {
+                View sib = clParent.getChildAt(c);
+                if (sib == null || sib == v) continue;
+                int sibId = sib.getId();
+                if (sibId == View.NO_ID || sibId <= 0) continue;
+                sib.getLocationInWindow(tmpLocA);
+                int sibTop = tmpLocA[1];
+                int sibBottom = sibTop + sib.getHeight();
+                // Barriers/guidelines can have height 0 and sit right at v's bottom edge
+                if (sibTop >= midY || sibBottom >= currentBottom - 8) {
+                    lowerSiblingIds.add(sibId);
                 }
+            }
+
+            try {
+                List<Field> clearedFields = new ArrayList<>(2);
+                List<Integer> clearedOrigVals = new ArrayList<>(2);
+                for (Field f : rawLp.getClass().getDeclaredFields()) {
+                    if (f.getType() != int.class) continue;
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    int val = f.getInt(rawLp);
+                    if (val > 0 && lowerSiblingIds.contains(val)) {
+                        clearedFields.add(f);
+                        clearedOrigVals.add(val);
+                    }
+                }
+                if (!clearedFields.isEmpty()) {
+                    SavedConstraintState state = new SavedConstraintState(
+                            clearedFields, clearedOrigVals, lp.height, lp.bottomMargin);
+                    v.setTag(TAG_DM_LIST_ORIG_CONSTRAINT, state);
+                    for (int i = 0; i < clearedFields.size(); i++) {
+                        clearedFields.get(i).setInt(rawLp, -1); // ConstraintSet.UNSET
+                    }
+                    lp.height = targetHeight;
+                    lp.bottomMargin = 0;
+                    v.setLayoutParams(rawLp);
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (currentBottom >= desiredBottom - 2) {
+            return false;
+        }
+
+        // Case B: RelativeLayout — remove ABOVE rule & align to parent bottom
+        if (rawLp instanceof RelativeLayout.LayoutParams) {
+            RelativeLayout.LayoutParams rlp = (RelativeLayout.LayoutParams) rawLp;
+            int aboveId = rlp.getRule(RelativeLayout.ABOVE);
+            if (aboveId != 0) {
+                if (v.getTag(TAG_DM_LIST_ORIG_REL_ABOVE) == null) {
+                    v.setTag(TAG_DM_LIST_ORIG_REL_ABOVE, new int[]{aboveId, rlp.bottomMargin});
+                }
+                rlp.removeRule(RelativeLayout.ABOVE);
+                rlp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+                rlp.bottomMargin = 0;
+                v.setLayoutParams(rlp);
+                return true;
+            }
+        }
+
+        // Case C: FrameLayout / LinearLayout / generic MarginLayoutParams — reduce bottomMargin
+        int origBottomMargin;
+        Object origMarginObj = v.getTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN);
+        if (origMarginObj instanceof Integer) {
+            origBottomMargin = (Integer) origMarginObj;
+        } else {
+            origBottomMargin = lp.bottomMargin;
+            v.setTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN, origBottomMargin);
+        }
+
+        int currentExtend = Math.max(0, origBottomMargin - lp.bottomMargin);
+        int unExtendedBottom = currentBottom - currentExtend;
+        int desiredExtend = Math.max(0, desiredBottom - unExtendedBottom);
+        int maxExtend = composerHeight + Math.round(40f * density);
+        desiredExtend = Math.min(desiredExtend, maxExtend);
+        int targetMargin = origBottomMargin - desiredExtend;
+
+        if (Math.abs(lp.bottomMargin - targetMargin) >= 2) {
+            lp.bottomMargin = targetMargin;
+            v.setLayoutParams(lp);
+            return true;
+        }
+        return false;
+    }
+
+    private static final class SavedConstraintState {
+        final List<Field> fields;
+        final List<Integer> origValues;
+        final int origHeight;
+        final int origBottomMargin;
+
+        SavedConstraintState(List<Field> fields, List<Integer> origValues, int origHeight, int origBottomMargin) {
+            this.fields = fields;
+            this.origValues = origValues;
+            this.origHeight = origHeight;
+            this.origBottomMargin = origBottomMargin;
+        }
+    }
+
+    private static void restoreListLayoutConstraints(View v) {
+        if (v == null) return;
+        try {
+            ViewGroup.LayoutParams rawLp = v.getLayoutParams();
+            if (!(rawLp instanceof ViewGroup.MarginLayoutParams)) return;
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) rawLp;
+
+            Object savedConstraint = v.getTag(TAG_DM_LIST_ORIG_CONSTRAINT);
+            if (savedConstraint instanceof SavedConstraintState) {
+                SavedConstraintState state = (SavedConstraintState) savedConstraint;
+                for (int i = 0; i < state.fields.size(); i++) {
+                    state.fields.get(i).setInt(rawLp, state.origValues.get(i));
+                }
+                lp.height = state.origHeight;
+                lp.bottomMargin = state.origBottomMargin;
+                v.setTag(TAG_DM_LIST_ORIG_CONSTRAINT, null);
+                v.setLayoutParams(rawLp);
                 return;
             }
 
-            // Calculate how much further down the message list must reach to cover the full composer height (+8dp refraction margin)
-            float density = Math.max(1f, ctx.getResources().getDisplayMetrics().density);
-            int extraBlurBuffer = Math.round(8f * density);
-            composer.getLocationInWindow(tmpLocA);
-            listTarget.getLocationInWindow(tmpLocB);
-
-            int currentExtend = Math.max(0, origBottomMargin - lp.bottomMargin);
-            int unExtendedListBottom = (tmpLocB[1] + listTarget.getHeight()) - currentExtend;
-            int desiredListBottom = tmpLocA[1] + composer.getHeight() + extraBlurBuffer;
-
-            int desiredExtend = Math.max(0, desiredListBottom - unExtendedListBottom);
-            int maxExtend = composer.getHeight() + Math.round(36f * density);
-            desiredExtend = Math.min(desiredExtend, maxExtend);
-
-            int targetMargin = origBottomMargin - desiredExtend;
-            if (Math.abs(lp.bottomMargin - targetMargin) >= 2) {
-                lp.bottomMargin = targetMargin;
-                listTarget.setLayoutParams(lp);
+            Object savedRel = v.getTag(TAG_DM_LIST_ORIG_REL_ABOVE);
+            if (savedRel instanceof int[] && ((int[]) savedRel).length == 2
+                    && rawLp instanceof RelativeLayout.LayoutParams) {
+                int[] arr = (int[]) savedRel;
+                RelativeLayout.LayoutParams rlp = (RelativeLayout.LayoutParams) rawLp;
+                rlp.removeRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+                rlp.addRule(RelativeLayout.ABOVE, arr[0]);
+                rlp.bottomMargin = arr[1];
+                v.setTag(TAG_DM_LIST_ORIG_REL_ABOVE, null);
+                v.setLayoutParams(rlp);
+                return;
             }
 
-            if (msgList != null) {
-                int targetPadBottom = origPadBottom + desiredExtend;
-                if (Math.abs(msgList.getPaddingBottom() - targetPadBottom) >= 2) {
-                    msgList.setPadding(
-                            msgList.getPaddingLeft(),
-                            msgList.getPaddingTop(),
-                            msgList.getPaddingRight(),
-                            targetPadBottom
-                    );
+            Object origMarginObj = v.getTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN);
+            if (origMarginObj instanceof Integer) {
+                int origMargin = (Integer) origMarginObj;
+                if (lp.bottomMargin != origMargin) {
+                    lp.bottomMargin = origMargin;
+                    v.setLayoutParams(lp);
                 }
+                v.setTag(TAG_DM_LIST_ORIG_BOTTOM_MARGIN, null);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    private void hideIfScrimOverlay(View candidate, View composer) {
+        if (candidate == null || candidate == composer || candidate.getVisibility() != View.VISIBLE) return;
+        if (candidate.isClickable() || candidate instanceof android.widget.TextView) return;
+        // Confirm it actually overlaps the composer vertically and spans wide like a scrim
+        composer.getLocationInWindow(tmpLocA);
+        candidate.getLocationInWindow(tmpLocB);
+        int compTop = tmpLocA[1];
+        int compBottom = compTop + composer.getHeight();
+        int candTop = tmpLocB[1];
+        int candBottom = candTop + candidate.getHeight();
+        if (candBottom <= compTop || candTop >= compBottom) return;
+        if (candidate.getWidth() < composer.getWidth() * 0.5f) return;
+
+        if (candidate instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) candidate;
+            // For non-empty ViewGroups, never hide children — only clear opaque solid backgrounds
+            if (vg.getChildCount() > 0) {
+                Drawable bg = vg.getBackground();
+                if (bg != null && !(bg instanceof LiquidGlassBackdropDrawable)) {
+                    if (vg.getTag(TAG_DM_WRAPPER_ORIG_BG) == null) {
+                        vg.setTag(TAG_DM_WRAPPER_ORIG_BG, bg);
+                    }
+                    vg.setBackgroundColor(Color.TRANSPARENT);
+                }
+                return;
+            }
+        }
+        if (candidate.getBackground() == null && !(candidate instanceof android.widget.ImageView)) return;
+
+        if (candidate.getAlpha() > 0.01f) {
+            if (candidate.getTag(TAG_DM_SCRIM_ORIG_ALPHA) == null) {
+                candidate.setTag(TAG_DM_SCRIM_ORIG_ALPHA, candidate.getAlpha());
+            }
+            candidate.setAlpha(0f);
+        }
+    }
+
+    private static void restoreScrimAlpha(View v) {
+        if (v == null) return;
+        Object savedAlpha = v.getTag(TAG_DM_SCRIM_ORIG_ALPHA);
+        if (savedAlpha instanceof Float) {
+            v.setAlpha((Float) savedAlpha);
+            v.setTag(TAG_DM_SCRIM_ORIG_ALPHA, null);
+        }
+    }
+
+    private static void restoreWrapperAndScrims(ViewGroup vg) {
+        Object savedBg = vg.getTag(TAG_DM_WRAPPER_ORIG_BG);
+        if (savedBg instanceof Drawable) {
+            vg.setBackground((Drawable) savedBg);
+            vg.setTag(TAG_DM_WRAPPER_ORIG_BG, null);
+        }
+        int count = vg.getChildCount();
+        for (int i = 0; i < count; i++) {
+            restoreScrimAlpha(vg.getChildAt(i));
         }
     }
 
