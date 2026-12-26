@@ -364,6 +364,7 @@ public final class LiquidGlassSurfaceBinder {
 
             // Locate visible DM message composer first; if no DM composer is on screen, nothing to lift
             View composer = findFirstVisibleByIds(root, ctx,
+                    "row_thread_composer_textarea_container",
                     "row_thread_composer_controls_container",
                     "row_thread_composer_bottom_container",
                     "row_thread_composer_container");
@@ -519,6 +520,7 @@ public final class LiquidGlassSurfaceBinder {
                     && LiquidGlassConfig.getSurfaceConfig(GlassSurface.CHAT_COMPOSER).enabled;
 
             View composer = findFirstVisibleByIds(root, ctx,
+                    "row_thread_composer_textarea_container",
                     "row_thread_composer_controls_container",
                     "row_thread_composer_bottom_container");
             if (composer == null) return;
@@ -607,6 +609,7 @@ public final class LiquidGlassSurfaceBinder {
                         mlVg.setClipToPadding(false);
                     }
                     mlVg.setClipChildren(false);
+                    mlVg.setVerticalFadingEdgeEnabled(false);
                 } else {
                     Object savedClip = mlVg.getTag(TAG_DM_LIST_ORIG_CLIP_TO_PADDING);
                     if (savedClip instanceof Boolean) {
