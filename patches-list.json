@@ -85,10 +85,10 @@
         {
           "key": "defaultNavBarAlphaPercent",
           "title": "Default Nav Bar Opacity (%)",
-          "description": "Initial tint opacity percentage (5-80) for the bottom navigation bar glass surface.",
+          "description": "Initial tint opacity percentage (0-80) for the bottom navigation bar glass surface.",
           "required": false,
           "type": "kotlin.Int",
-          "default": 20,
+          "default": 8,
           "values": null
         }
       ]

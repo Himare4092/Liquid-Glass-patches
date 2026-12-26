@@ -77,14 +77,14 @@ public final class SurfaceOpticsConfig {
         cfg.enabled = surface.defaultEnabled;
         switch (surface) {
             case NAV_BAR:
-                cfg.lightAlpha = clamp(navBarDefaultAlpha, 0.02f, 0.80f);
-                cfg.darkAlpha = clamp(navBarDefaultAlpha + 0.04f, 0.04f, 0.85f);
-                cfg.blurRadiusDp = 16.0f;
-                cfg.refractionStrength = 1.25f;
-                cfg.refractionDispDp = 28.0f;
-                cfg.specularIntensity = 1.15f;
-                cfg.fresnelIntensity = 0.95f;
-                cfg.chromaticAberration = 0.90f;
+                cfg.lightAlpha = clamp(navBarDefaultAlpha, 0.0f, 0.80f);
+                cfg.darkAlpha = clamp(navBarDefaultAlpha + 0.04f, 0.0f, 0.85f);
+                cfg.blurRadiusDp = 3.0f;
+                cfg.refractionStrength = 1.35f;
+                cfg.refractionDispDp = 34.0f;
+                cfg.specularIntensity = 0.95f;
+                cfg.fresnelIntensity = 0.90f;
+                cfg.chromaticAberration = 1.05f;
                 cfg.fullSpectrumChroma = true;
                 break;
             case TOP_HEADER:

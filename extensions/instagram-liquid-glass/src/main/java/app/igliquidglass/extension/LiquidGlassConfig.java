@@ -21,7 +21,7 @@ public final class LiquidGlassConfig {
     public static boolean PATCH_FLOATING_TAB_BAR_DEFAULT = true;
     public static boolean PATCH_SETTINGS_UI_INSTALLED = false;
     public static boolean PATCH_FORCE_BOTTOM_NAV_INSTALLED = false;
-    public static float PATCH_DEFAULT_NAV_ALPHA = 0.20f;
+    public static float PATCH_DEFAULT_NAV_ALPHA = 0.08f;
 
     private static volatile SharedPreferences prefs;
     private static volatile boolean initialized;
@@ -223,14 +223,14 @@ public final class LiquidGlassConfig {
         SurfaceOpticsConfig cfg = getSurfaceConfig(surface);
         cfg.enabled = true;
         if ("clear".equals(preset)) {
-            cfg.lightAlpha = 0.14f;
-            cfg.darkAlpha = 0.18f;
-            cfg.blurRadiusDp = 12.0f;
-            cfg.refractionStrength = 1.35f;
-            cfg.refractionDispDp = 30.0f;
-            cfg.specularIntensity = 1.25f;
-            cfg.fresnelIntensity = 1.05f;
-            cfg.chromaticAberration = 1.00f;
+            cfg.lightAlpha = 0.06f;
+            cfg.darkAlpha = 0.10f;
+            cfg.blurRadiusDp = 2.0f;
+            cfg.refractionStrength = 1.45f;
+            cfg.refractionDispDp = 38.0f;
+            cfg.specularIntensity = 1.00f;
+            cfg.fresnelIntensity = 0.95f;
+            cfg.chromaticAberration = 1.15f;
             cfg.fullSpectrumChroma = true;
         } else if ("thick".equals(preset)) {
             cfg.lightAlpha = 0.34f;

@@ -31,15 +31,15 @@ val liquidGlassPatch = patch(
 
     val defaultNavBarAlphaPercent by intOption(
         key = "defaultNavBarAlphaPercent",
-        default = 20,
+        default = 8,
         title = "Default Nav Bar Opacity (%)",
-        description = "Initial tint opacity percentage (5-80) for the bottom navigation bar glass surface.",
+        description = "Initial tint opacity percentage (0-80) for the bottom navigation bar glass surface.",
     )
 
     execute {
         // 1. Write patch-time defaults into LiquidGlassConfig.<clinit>
         val floatingFlag = if (enableFloatingTabBar != false) 1 else 0
-        val alphaClamped = (defaultNavBarAlphaPercent ?: 20).coerceIn(5, 80) / 100.0f
+        val alphaClamped = (defaultNavBarAlphaPercent ?: 8).coerceIn(0, 80) / 100.0f
         val alphaBits = java.lang.Float.floatToRawIntBits(alphaClamped)
         appendConfigStaticInit(
             LiquidGlassConfigClinitFingerprint.method,

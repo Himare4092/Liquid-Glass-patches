@@ -65,38 +65,54 @@ public final class LiquidGlassShaderEngine {
             "    }\n" +
             "\n" +
             "    float minDim = min(uSize.x, uSize.y);\n" +
-            "    // Keep rim band strictly below half-height (<= 0.30 * minDim) so edgeT reaches 0 well before medial axis\n" +
-            "    float rimBand = clamp(minDim * 0.30, 6.0, 40.0);\n" +
+            "    float halfMin = max(minDim * 0.5, 2.0);\n" +
+            "    // Unified convex glass bevel spanning smoothly from outer edge to center plateau\n" +
+            "    // (eliminates any inner halo seam between rim and core).\n" +
+            "    float bevelW = clamp(halfMin * 0.95, 10.0, 96.0);\n" +
             "    float depth = max(-d, 0.0);\n" +
-            "    float edgeT = clamp(1.0 - depth / rimBand, 0.0, 1.0);\n" +
-            "    // Smooth liquid meniscus curve (detailIntensity = 0.0, fold = 0.0)\n" +
-            "    float curve = edgeT * edgeT * (3.0 - 2.0 * edgeT);\n" +
+            "    float t = clamp(depth / bevelW, 0.0, 1.0); // 0 at outer rim -> 1 at flat center\n" +
+            "    float u = 1.0 - t;                         // 1 at outer rim -> 0 at flat center\n" +
+            "\n" +
+            "    // Physical 3D circular-dome lens: height h(u) = sqrt(1 - u^2), unit normal N = (rawGrad * u, nZ).\n" +
+            "    // At outer rim (u=1): h=0 -> zero jump (matches outside edge seamlessly).\n" +
+            "    // Across bevel (0<u<1): Snell's Law convex lens compression at rim + smooth magnification inside.\n" +
+            "    // At center (u=0): N=(0,0,1) -> zero slope, C1-continuous across medial axis and rounded caps.\n" +
             "    float2 rawGrad = calcSmoothGrad(p, halfSize, uRadii);\n" +
+            "    float2 nXY = rawGrad * u;\n" +
+            "    float nXY2 = min(dot(nXY, nXY), 0.985);\n" +
+            "    float nZ = sqrt(max(1.0 - nXY2, 0.015));\n" +
+            "    float3 N = normalize(float3(nXY, nZ));\n" +
+            "    float domeH = sqrt(max(1.0 - u * u, 0.0));\n" +
             "\n" +
-            "    // C1-continuous refraction vector field: zero discontinuity across center line or rounded end caps.\n" +
-            "    // Edge meniscus bends smoothly along rawGrad * curve; center uses smooth ellipsoidal slope normCenter.\n" +
-            "    float2 normCenter = p / halfSize;\n" +
-            "    float2 refractVec = rawGrad * (curve * 0.92) + normCenter * (0.08 * (1.0 - curve));\n" +
-            "    float dispScale = uDisplacement * uRefraction;\n" +
-            "    float2 baseOffset = -refractVec * dispScale;\n" +
+            "    // Physical Snell's Law ray bend through convex glass (I = (0, 0, -1), eta = 1 / ior)\n" +
+            "    float ior = 1.0 + 0.38 * clamp(uRefraction, 0.0, 2.0);\n" +
+            "    float3 T = refract(float3(0.0, 0.0, -1.0), N, 1.0 / ior);\n" +
+            "    float2 snellSlope = T.xy / max(-T.z, 0.28);\n" +
             "\n" +
-            "    float2 cMin = uMargin + float2(1.0);\n" +
-            "    float2 cMax = uMargin + uSize - float2(1.0);\n" +
+            "    // Strictly monotonic non-folding dome thickness cap:\n" +
+            "    // Guarantees d(samplePos)/d(pos) > 0 everywhere so the lens NEVER folds over or pulls opposite edge in.\n" +
+            "    float maxSlope = max((ior - 1.0) * 0.72, 0.25);\n" +
+            "    float maxSafeHeight = bevelW * (0.82 / maxSlope);\n" +
+            "    float glassH = min(uDisplacement * 1.65, maxSafeHeight);\n" +
+            "    float2 baseOffset = snellSlope * (glassH * domeH);\n" +
             "\n" +
+            "    float2 cMin = float2(1.0);\n" +
+            "    float2 cMax = uSize + uMargin * 2.0 - float2(1.0);\n" +
+            "\n" +
+            "    // Optical Cauchy dispersion scaled directly by the physical Snell refraction vector\n" +
             "    half3 refracted;\n" +
-            "    float chromaPx = uChroma * (0.12 * dispScale + 2.0 * curve);\n" +
-            "    float2 chromaDir = refractVec * chromaPx;\n" +
-            "    if (uChroma <= 0.01) {\n" +
+            "    float2 chromaDir = baseOffset * (uChroma * 0.22);\n" +
+            "    if (uChroma <= 0.01 || dot(baseOffset, baseOffset) <= 0.01) {\n" +
             "        refracted = sampleClamped(fragCoord + baseOffset, cMin, cMax).rgb;\n" +
             "    } else if (uFullSpectrum > 0.5) {\n" +
-            "        // 7-band full-spectrum dispersion (Red, Orange, Yellow, Green, Cyan, Blue, Violet)\n" +
-            "        half3 c0 = sampleClamped(fragCoord + baseOffset + chromaDir *  1.00, cMin, cMax).rgb;\n" +
-            "        half3 c1 = sampleClamped(fragCoord + baseOffset + chromaDir *  0.66, cMin, cMax).rgb;\n" +
-            "        half3 c2 = sampleClamped(fragCoord + baseOffset + chromaDir *  0.33, cMin, cMax).rgb;\n" +
-            "        half3 c3 = sampleClamped(fragCoord + baseOffset,                     cMin, cMax).rgb;\n" +
-            "        half3 c4 = sampleClamped(fragCoord + baseOffset + chromaDir * -0.33, cMin, cMax).rgb;\n" +
-            "        half3 c5 = sampleClamped(fragCoord + baseOffset + chromaDir * -0.66, cMin, cMax).rgb;\n" +
-            "        half3 c6 = sampleClamped(fragCoord + baseOffset + chromaDir * -1.00, cMin, cMax).rgb;\n" +
+            "        // 7-band full-spectrum dispersion (Red bends least -> Violet bends most)\n" +
+            "        half3 c0 = sampleClamped(fragCoord + baseOffset - chromaDir * 1.00, cMin, cMax).rgb;\n" +
+            "        half3 c1 = sampleClamped(fragCoord + baseOffset - chromaDir * 0.66, cMin, cMax).rgb;\n" +
+            "        half3 c2 = sampleClamped(fragCoord + baseOffset - chromaDir * 0.33, cMin, cMax).rgb;\n" +
+            "        half3 c3 = sampleClamped(fragCoord + baseOffset,                    cMin, cMax).rgb;\n" +
+            "        half3 c4 = sampleClamped(fragCoord + baseOffset + chromaDir * 0.33, cMin, cMax).rgb;\n" +
+            "        half3 c5 = sampleClamped(fragCoord + baseOffset + chromaDir * 0.66, cMin, cMax).rgb;\n" +
+            "        half3 c6 = sampleClamped(fragCoord + baseOffset + chromaDir * 1.00, cMin, cMax).rgb;\n" +
             "        half3 acc = half3(0.0);\n" +
             "        acc += c0 * half3(0.46, 0.02, 0.00);\n" +
             "        acc += c1 * half3(0.32, 0.14, 0.00);\n" +
@@ -106,53 +122,45 @@ public final class LiquidGlassShaderEngine {
             "        acc += c5 * half3(0.00, 0.02, 0.38);\n" +
             "        acc += c6 * half3(0.12, 0.00, 0.32);\n" +
             "        refracted = acc / half3(1.12, 1.00, 1.10);\n" +
-            "        // Delicate prismatic rim iridescence using continuous center angle (zero medial-axis jump, safe at 0,0)\n" +
-            "        float prismRim = pow(edgeT, 3.6) * clamp(uChroma, 0.0, 2.0) * 0.085;\n" +
-            "        float angle = (dot(normCenter, normCenter) > 1e-6) ? atan(normCenter.y, normCenter.x) : 0.0;\n" +
-            "        half3 rainbow = half3(\n" +
-            "            0.5 + 0.5 * sin(angle * 2.0 + 0.0),\n" +
-            "            0.5 + 0.5 * sin(angle * 2.0 + 2.094),\n" +
-            "            0.5 + 0.5 * sin(angle * 2.0 + 4.188)\n" +
-            "        );\n" +
-            "        refracted += rainbow * half(prismRim);\n" +
             "    } else {\n" +
-            "        // Simple 3-band RGB chromatic aberration\n" +
-            "        half rS = sampleClamped(fragCoord + baseOffset + chromaDir, cMin, cMax).r;\n" +
+            "        // Simple 3-band RGB optical chromatic aberration\n" +
+            "        half rS = sampleClamped(fragCoord + baseOffset - chromaDir, cMin, cMax).r;\n" +
             "        half gS = sampleClamped(fragCoord + baseOffset,             cMin, cMax).g;\n" +
-            "        half bS = sampleClamped(fragCoord + baseOffset - chromaDir, cMin, cMax).b;\n" +
+            "        half bS = sampleClamped(fragCoord + baseOffset + chromaDir, cMin, cMax).b;\n" +
             "        refracted = half3(rS, gS, bS);\n" +
             "    }\n" +
             "\n" +
-            "    // Subtle optical vibrancy boost for glass clarity\n" +
+            "    // Subtle optical vibrancy boost for crystal-clear glass clarity\n" +
             "    half luma = dot(refracted, half3(0.299, 0.587, 0.114));\n" +
-            "    refracted = mix(half3(luma), refracted, half(1.10));\n" +
+            "    refracted = mix(half3(luma), refracted, half(1.12));\n" +
             "\n" +
             "    // Light/dark tint blend\n" +
             "    half3 glassColor = mix(refracted, half3(uTint.rgb), half(uTint.a));\n" +
             "\n" +
-            "    // Balanced 3D rim specular highlight (top-left primary + bottom-right bounce), confined strictly to rim\n" +
-            "    float bevelBand = pow(edgeT, 3.0);\n" +
-            "    float2 lightDir1 = normalize(float2(-0.38, -0.92));\n" +
-            "    float2 lightDir2 = normalize(float2(0.42, 0.91));\n" +
-            "    float spec1 = pow(max(dot(rawGrad, lightDir1), 0.0), 3.0);\n" +
-            "    float spec2 = pow(max(dot(rawGrad, lightDir2), 0.0), 4.0) * 0.45;\n" +
-            "    float specMask = 0.30 * bevelBand + 0.70 * smoothstep(2.4, 0.0, depth);\n" +
-            "    float specScale = (uIsDark > 0.5) ? 0.24 : 0.36;\n" +
+            "    // Crisp 3D rim specular & Schlick Fresnel driven by true dome normal N (clear body, luminous lip)\n" +
+            "    float rimLip = smoothstep(2.0, 0.0, depth);\n" +
+            "    float3 lightDir1 = normalize(float3(-0.35, -0.82, 0.45));\n" +
+            "    float3 lightDir2 = normalize(float3(0.40, 0.80, 0.45));\n" +
+            "    float spec1 = pow(max(dot(N, lightDir1), 0.0), 10.0);\n" +
+            "    float spec2 = pow(max(dot(N, lightDir2), 0.0), 12.0) * 0.45;\n" +
+            "    float specMask = 0.25 * pow(u, 2.4) + 0.75 * rimLip;\n" +
+            "    float specScale = (uIsDark > 0.5) ? 0.24 : 0.34;\n" +
             "    half3 specHighlight = half3(1.0) * half((spec1 + spec2) * specMask * uSpecular * specScale);\n" +
             "\n" +
-            "    // Fresnel edge glow (refined rim thickness without clipping to solid white)\n" +
-            "    float fresnelBand = pow(edgeT, 4.6) * 0.35 + smoothstep(1.9, 0.0, depth) * 0.50;\n" +
-            "    float fresnelScale = (uIsDark > 0.5) ? 0.15 : 0.22;\n" +
-            "    half3 fresnelTint = (uIsDark > 0.5) ? half3(0.86, 0.91, 1.0) : half3(1.0, 1.0, 1.0);\n" +
+            "    // Physical Fresnel edge glow confined strictly to the steep outer curve\n" +
+            "    float fresnelTerm = pow(clamp(1.0 - N.z, 0.0, 1.0), 4.0);\n" +
+            "    float fresnelBand = fresnelTerm * 0.38 + rimLip * 0.48;\n" +
+            "    float fresnelScale = (uIsDark > 0.5) ? 0.16 : 0.22;\n" +
+            "    half3 fresnelTint = (uIsDark > 0.5) ? half3(0.88, 0.93, 1.0) : half3(1.0, 1.0, 1.0);\n" +
             "    half3 fresnelHighlight = fresnelTint * half(fresnelBand * uFresnel * fresnelScale);\n" +
             "\n" +
-            "    // Crisp hairline inner rim for iOS 26 tactile definition\n" +
-            "    float hairline = smoothstep(1.4, 0.2, depth);\n" +
-            "    float hairlineAlpha = (uIsDark > 0.5) ? 0.10 : 0.16;\n" +
-            "    half3 rimHighlight = half3(1.0) * half(hairline * hairlineAlpha * clamp(uSpecular * 0.5 + uFresnel * 0.5, 0.2, 1.4));\n" +
+            "    // Razor-thin tactile glass hairline outline (matches iOS 26 / X Liquid Glass)\n" +
+            "    float hairline = smoothstep(1.35, 0.15, depth);\n" +
+            "    float hairlineAlpha = (uIsDark > 0.5) ? 0.14 : 0.20;\n" +
+            "    half3 rimHighlight = half3(1.0) * half(hairline * hairlineAlpha * clamp(uSpecular * 0.5 + uFresnel * 0.5, 0.25, 1.4));\n" +
             "\n" +
-            "    // Screen-blend highlights to preserve glass translucency and prevent blown-out white edges\n" +
-            "    half3 totalHighlight = clamp(specHighlight + fresnelHighlight + rimHighlight, half3(0.0), half3(0.68));\n" +
+            "    // Screen-blend highlights to preserve vivid glass translucency\n" +
+            "    half3 totalHighlight = clamp(specHighlight + fresnelHighlight + rimHighlight, half3(0.0), half3(0.62));\n" +
             "    glassColor = half3(1.0) - (half3(1.0) - clamp(glassColor, half3(0.0), half3(1.0))) * (half3(1.0) - totalHighlight);\n" +
             "\n" +
             "    glassColor = clamp(glassColor, half3(0.0), half3(1.0));\n" +
