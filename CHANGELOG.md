@@ -1,3 +1,9 @@
+## [1.0.0-dev.5](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.4...v1.0.0-dev.5) (2026-12-26)
+
+### ✨ New Features
+
+* **tablet:** add independent portrait and landscape width settings for Force Bottom Navigation Bar ([d8ce5e5](https://github.com/Himare4092/Liquid-Glass-patches/commit/d8ce5e5c41bdc25db3dc9ccacd8735a0a102d063))
+
 ## [1.0.0-dev.4](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.3...v1.0.0-dev.4) (2026-12-26)
 
 ### 🐛 Bug Fixes
