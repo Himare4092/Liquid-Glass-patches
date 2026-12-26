@@ -1,3 +1,9 @@
+## [1.0.0-dev.9](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.8...v1.0.0-dev.9) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* **dm:** release R8-obfuscated ConstraintLayout/RelativeLayout bottom constraints and scrims behind DM composer ([b138d3a](https://github.com/Himare4092/Liquid-Glass-patches/commit/b138d3ace83a57d64f649758a3e527b4de129ec5))
+
 ## [1.0.0-dev.8](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.7...v1.0.0-dev.8) (2026-12-26)
 
 ### 🐛 Bug Fixes
