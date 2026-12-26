@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-25T14:15:38",
-  "description": "## [1.0.0-dev.3](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-25)\n\n### 🐛 Bug Fixes\n\n* **tablet:** hook shared large-screen width check for Force Bottom Nav Bar and harden settings/GPU rendering on tablets ([0d2d8fa](https://github.com/Himare4092/Liquid-Glass-patches/commit/0d2d8fa018e3b4f4416b0b67b922800f590ebaca))",
-  "download_url": "https://github.com/Himare4092/Liquid-Glass-patches/releases/download/v1.0.0-dev.3/patches-1.0.0-dev.3.mpp",
+  "created_at": "2026-12-26T02:06:56",
+  "description": "## [1.0.0-dev.4](https://github.com/Himare4092/Liquid-Glass-patches/compare/v1.0.0-dev.3...v1.0.0-dev.4) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* **shader:** replace folding rim offset with physical Snell circular-dome refraction matching X Liquid Glass ([614ce51](https://github.com/Himare4092/Liquid-Glass-patches/commit/614ce5132e7b10e481078260e9ed3847693f8fa0))",
+  "download_url": "https://github.com/Himare4092/Liquid-Glass-patches/releases/download/v1.0.0-dev.4/patches-1.0.0-dev.4.mpp",
   "signature_download_url": "",
-  "version": "1.0.0-dev.3"
+  "version": "1.0.0-dev.4"
 }
